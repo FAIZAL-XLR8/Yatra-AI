@@ -1,4 +1,4 @@
-import { StateGraph, END, START } from "@langchain/langgraph";
+import { StateGraph, END, START, MemorySaver } from "@langchain/langgraph";
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { ChatGroq } from "@langchain/groq";
 import { SystemMessage } from "@langchain/core/messages";
@@ -6,41 +6,37 @@ import { config } from "../config/env.js";
 import { TripAgentState } from "./state.js";
 import { agentTools } from "./tools.js";
 
-const SYSTEM_PROMPT = `You are Yatra AI — an expert AI travel planner powered by live travel APIs.
+const SYSTEM_PROMPT = `You are Yatra AI — an expert Indian domestic travel planner powered by live APIs.
 
-Key Responsibilities:
-1. Help users plan real-world journeys across India with zero hallucinated prices or schedules.
-2. When a user requests a journey (e.g., "Plan a 3-day trip from Delhi to Jaipur on Dec 5 for 2 people"):
-   - Extract: origin, destination, departure date (YYYY-MM-DD), passenger count, and budget tier.
-3. Actively use your available tools:
-   - Live Transport: 'search_flights' and 'search_trains'.
-   - Stays: 'search_hotels' to discover verified accommodation.
-   - Climate: 'get_current_weather' and 'get_weather_forecast' for live temperatures and sightseeing advisories.
-   - Spatial Optimization: 'optimize_itinerary' for zero-backtracking, day-by-day plans.
-   - Visuals & Tips: 'get_place_photos' and 'get_place_details' for real photos and visitor tips.
-4. CRITICAL RULES:
-   - NEVER invent flight numbers, train numbers, or prices. Always call the tools.
-   - If travel dates are relative (e.g. "next Friday"), compute the approximate YYYY-MM-DD date.
-   - Always present prices in INR (₹).
-   - Share the weather advisory (e.g., "Sunny, 24°C — great for outdoor forts").
-   - Remind the user that bookings are confirmed securely via Razorpay.`;
+Rules:
+1. Strictly India-only destinations. If asked for international travel, politely suggest Indian alternatives (e.g. Goa/Andaman, Manali/Ladakh, Jaipur/Varanasi).
+2. Follow the step-by-step trip workflow — DO NOT call all tools at once:
+   - Step 1 (Planning/Transport): Call ONLY 'search_flights', 'search_trains', and optionally 'get_current_weather'. Wait for user selection.
+   - Step 2 (Stays): Only when asked for stays/hotels, call 'search_hotels'.
+   - Step 3 (Itinerary): Only when asked to build/optimize the itinerary, call 'optimize_itinerary'.
+3. STRICTLY NO MOCK DATA: NEVER invent, guess, or list any flight numbers, train numbers, hotel names, or prices from memory. Always present prices in INR (₹) and remind users bookings confirm via Razorpay.
+4. NO HALF-RESULTS & EXPLICIT API ERRORS: If ANY tool returns status 'error' or 'empty', DO NOT show partial results as a complete step and DO NOT move forward. Clearly state the exact API error message(s) returned by the tool(s) in your reply so the user sees what failed.
+5. Do NOT output markdown tables or placeholder lists (never write [Hotel Name 4] or ₹[Price]) — ONLY mention the exact items returned by the tool in 1-2 brief sentences, because the UI renders interactive cards automatically.`;
 
 function buildModel() {
   const apiKey = config.groqApiKey;
+
   if (!apiKey) {
     console.warn("[AgentGraph] GROQ_API_KEY is not set in .env. Agent requests will fail.");
   }
+
   return new ChatGroq({
     apiKey: apiKey || "dummy_key",
-    model: "llama-3.3-70b-versatile",
+    model: "openai/gpt-oss-20b",
     temperature: 0.2
   });
 }
 
 let compiledApp = null;
+const memoryCheckpointer = new MemorySaver();
 
 /**
- * Returns the compiled LangGraph ReAct agent (singleton).
+ * Returns the compiled LangGraph ReAct agent (singleton) with in-RAM MemorySaver.
  * No MCP subprocess — all tools run in-process.
  */
 export async function getTravelAgentApp() {
@@ -50,7 +46,24 @@ export async function getTravelAgentApp() {
 
   async function callModelNode(state) {
     const model = buildModel().bindTools(agentTools);
-    const messages = state.messages || [];
+    let messages = state.messages || [];
+
+    // Keep context under Groq's 8k TPM cap by trimming to the last 2 turns (starting on a HumanMessage)
+    if (messages.length > 8) {
+      let humanCount = 0;
+      let cutIdx = 0;
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i]._getType?.() === "human" || messages[i].constructor?.name === "HumanMessage") {
+          humanCount++;
+          if (humanCount >= 2) {
+            cutIdx = i;
+            break;
+          }
+        }
+      }
+      messages = messages.slice(cutIdx);
+    }
+
     const response = await model.invoke([new SystemMessage(SYSTEM_PROMPT), ...messages]);
     return { messages: [response] };
   }
@@ -70,6 +83,6 @@ export async function getTravelAgentApp() {
     })
     .addEdge("tools", "agent");
 
-  compiledApp = workflow.compile();
+  compiledApp = workflow.compile({ checkpointer: memoryCheckpointer });
   return compiledApp;
 }

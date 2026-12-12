@@ -201,7 +201,7 @@ export async function selectTripTransport(req, res) {
 
     trip.selectedTransport = {
       type: type.toUpperCase(),
-      providerReference: providerReference || (type.toUpperCase() === "FLIGHT" ? "AMADEUS" : "IRCTC"),
+      providerReference: providerReference || (type.toUpperCase() === "FLIGHT" ? "LITEAPI" : "IRCTC"),
       operatorName: operatorName || "",
       identifier,
       departureTime: departureTime || null,

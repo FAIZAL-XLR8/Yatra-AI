@@ -1,5 +1,4 @@
 import { createRequire } from "module";
-import axios from "axios";
 
 const require = createRequire(import.meta.url);
 const rawAirportData = require("airport-data");
@@ -52,6 +51,15 @@ function buildDatasetIndex() {
       datasetIndex.set(nameKey, iata);
     }
   }
+
+  // Ensure 3-letter & common Indian city names map to their primary Indian airport
+  datasetIndex.set("goa", "GOI");
+  datasetIndex.set("leh", "IXL");
+  datasetIndex.set("diu", "DIU");
+  datasetIndex.set("new delhi", "DEL");
+  datasetIndex.set("delhi", "DEL");
+  datasetIndex.set("mumbai", "BOM");
+  datasetIndex.set("jaipur", "JAI");
 }
 
 buildDatasetIndex();
@@ -78,45 +86,36 @@ function normalizeQuery(input) {
 }
 
 /**
- * Resolves a city or airport name into a valid 3-letter IATA code.
- *
- * Multi-tier resolution:
- * 1. 3-letter code check.
- * 2. In-memory runtime cache lookup (0ms).
- * 3. Offline airport-data package lookup (0ms, 7,184 airports).
- * 4. Amadeus Reference Data Locations API lookup if missing from dataset.
- * 5. Add to cache immediately upon finding the result.
- * 6. Returns null if city has no commercial airport (never defaults to DEL).
+ * Resolves a city or airport name into a valid 3-letter IATA code
+ * using the in-memory cache and offline 7,184-airport dataset.
  *
  * @param {string} cityOrAirport - Name of city, airport, or IATA code.
- * @param {string|null} amadeusAccessToken - Valid Amadeus OAuth bearer token.
  * @returns {Promise<string|null>} - 3-letter IATA code or null.
  */
-export async function resolveIataCode(cityOrAirport, amadeusAccessToken = null) {
+export async function resolveIataCode(cityOrAirport) {
   if (!cityOrAirport || typeof cityOrAirport !== "string") {
     return null;
   }
 
   const rawTrimmed = cityOrAirport.trim();
-
-  // 1. If already a 3-letter uppercase IATA code, return it directly
-  if (/^[A-Za-z]{3}$/.test(rawTrimmed)) {
-    return rawTrimmed.toUpperCase();
-  }
-
   const normalized = normalizeQuery(rawTrimmed);
   if (!normalized) return null;
 
-  // 2. Runtime Cache Hit
+  // 1. Runtime Cache Hit
   if (iataCache.has(normalized)) {
     return iataCache.get(normalized);
   }
 
-  // 3. Lookup in airport-data package index
+  // 2. Lookup in Indian airport dataset index FIRST (prevents 3-letter cities like "Goa" or "Leh" being treated as foreign IATA codes)
   if (datasetIndex.has(normalized)) {
     const code = datasetIndex.get(normalized);
     iataCache.set(normalized, code);
     return code;
+  }
+
+  // 3. If strictly 3 uppercase letters (e.g., "DEL", "BOM", "GOI", "JAI"), treat as direct IATA code
+  if (/^[A-Z]{3}$/.test(rawTrimmed)) {
+    return rawTrimmed;
   }
 
   // Check prefix or partial match in dataset index (e.g. "delhi ncr" -> "delhi", "mumbai international" -> "mumbai")
@@ -127,44 +126,7 @@ export async function resolveIataCode(cityOrAirport, amadeusAccessToken = null) 
     }
   }
 
-  // 4. Cache Miss + Dataset Miss: Query Amadeus Reference Data Locations API
-  if (!amadeusAccessToken) {
-    return null;
-  }
-
-  try {
-    const url = "https://test.api.amadeus.com/v1/reference-data/locations";
-    const response = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${amadeusAccessToken}`
-      },
-      params: {
-        subType: "AIRPORT,CITY",
-        keyword: normalized.toUpperCase(),
-        "page[limit]": 5
-      },
-      timeout: 5000
-    });
-
-    const locations = response.data?.data;
-    if (Array.isArray(locations) && locations.length > 0) {
-      const match = locations.find((loc) => Boolean(loc.iataCode));
-      if (match?.iataCode) {
-        const foundIata = match.iataCode.toUpperCase();
-        // 5. Add to cache if not present after getting API result
-        iataCache.set(normalized, foundIata);
-        console.log(`[IATA Resolver] Cache MISS resolved via Amadeus API: "${normalized}" -> ${foundIata}. Stored in cache.`);
-        return foundIata;
-      }
-    }
-
-    // No commercial airport found for this location (e.g., hill stations, remote villages)
-    console.log(`[IATA Resolver] No commercial airport found for: "${normalized}".`);
-    return null;
-  } catch (err) {
-    console.warn(`[IATA Resolver] Failed to resolve IATA for "${normalized}" via Amadeus API:`, err.message);
-    return null;
-  }
+  return null;
 }
 
 /**

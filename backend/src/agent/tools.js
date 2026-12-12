@@ -38,9 +38,9 @@ export const searchFlightsTool = tool(
     try {
       const results = await searchFlights({ origin, destination, departureDate, passengers });
       if (!results?.length) {
-        return JSON.stringify({ status: "empty", message: `No flights found from ${origin} to ${destination} on ${departureDate}.` });
+        return JSON.stringify({ status: "empty", origin, destination, departureDate, message: `No live flights found from ${origin} to ${destination} on ${departureDate}.` });
       }
-      return JSON.stringify({ status: "success", count: results.length, flights: results.slice(0, 5) });
+      return JSON.stringify({ status: "success", origin, destination, departureDate, count: results.length, flights: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }
@@ -62,9 +62,9 @@ export const searchTrainsTool = tool(
     try {
       const results = await searchTrains({ origin, destination, departureDate, passengers });
       if (!results?.length) {
-        return JSON.stringify({ status: "empty", message: `No direct trains found from ${origin} to ${destination} on ${departureDate}.` });
+        return JSON.stringify({ status: "empty", origin, destination, departureDate, message: `No live trains found from ${origin} to ${destination} on ${departureDate}.` });
       }
-      return JSON.stringify({ status: "success", count: results.length, trains: results.slice(0, 5) });
+      return JSON.stringify({ status: "success", origin, destination, departureDate, count: results.length, trains: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }
@@ -88,7 +88,7 @@ export const searchHotelsTool = tool(
       if (!results?.length) {
         return JSON.stringify({ status: "empty", message: `No hotels found in ${destination}.` });
       }
-      return JSON.stringify({ status: "success", count: results.length, hotels: results.slice(0, 5) });
+      return JSON.stringify({ status: "success", count: results.length, hotels: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }

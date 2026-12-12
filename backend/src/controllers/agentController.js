@@ -1,14 +1,15 @@
-import { HumanMessage, AIMessage } from "@langchain/core/messages";
+import crypto from "crypto";
+import { HumanMessage } from "@langchain/core/messages";
 import { getTravelAgentApp } from "../agent/graph.js";
 import { config } from "../config/env.js";
 
 /**
- * Controller for conversational AI travel planning.
+ * Controller for conversational AI travel planning (with in-RAM MemorySaver per thread).
  * @route POST /api/agent/chat
  */
 export async function chatWithAgent(req, res) {
   try {
-    const { message, tripId = null, history = [] } = req.body;
+    const { message, tripId = null, threadId = null } = req.body;
 
     if (!message || typeof message !== "string") {
       return res.status(400).json({ message: "Message text is required." });
@@ -20,43 +21,60 @@ export async function chatWithAgent(req, res) {
       });
     }
 
-    // Convert past history into LangChain messages
-    const formattedMessages = [];
-    if (Array.isArray(history)) {
-      for (const msg of history) {
-        if (msg.role === "user" || msg.sender === "user") {
-          formattedMessages.push(new HumanMessage(msg.content || msg.text));
-        } else if (msg.role === "assistant" || msg.sender === "agent") {
-          formattedMessages.push(new AIMessage(msg.content || msg.text));
-        }
+    const activeThreadId = threadId || tripId || crypto.randomUUID();
+
+    // Execute compiled LangGraph agent workflow with thread_id for MemorySaver
+    const app = await getTravelAgentApp();
+    const result = await app.invoke(
+      {
+        messages: [new HumanMessage(message)],
+        tripId: tripId || null
+      },
+      {
+        configurable: { thread_id: activeThreadId }
+      }
+    );
+
+    const allMessages = result.messages || [];
+    const lastMessage = allMessages[allMessages.length - 1];
+
+    // Slice from the last HumanMessage so toolOutputs only includes tools from THIS turn
+    let lastHumanIdx = 0;
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      if (allMessages[i]._getType?.() === "human" || allMessages[i].constructor?.name === "HumanMessage") {
+        lastHumanIdx = i;
+        break;
       }
     }
+    const turnMessages = allMessages.slice(lastHumanIdx + 1);
 
-    // Add current user prompt
-    formattedMessages.push(new HumanMessage(message));
-
-    // Execute compiled LangGraph agent workflow
-    const app = await getTravelAgentApp();
-    const result = await app.invoke({
-      messages: formattedMessages,
-      tripId: tripId || null
-    });
-
-    const finalMessages = result.messages || [];
-    const lastMessage = finalMessages[finalMessages.length - 1];
-
-    // Collect any tool calls that were executed
+    // Collect any tool calls and their outputs that were executed in this turn
     const toolExecutions = [];
-    for (const msg of finalMessages) {
+    const toolOutputs = [];
+
+    for (const msg of turnMessages) {
       if (msg.tool_calls && msg.tool_calls.length > 0) {
         toolExecutions.push(...msg.tool_calls.map((t) => t.name));
+      }
+      if (msg.constructor?.name === "ToolMessage" || msg._getType?.() === "tool" || (msg.name && msg.content)) {
+        try {
+          const parsed = typeof msg.content === "string" ? JSON.parse(msg.content) : msg.content;
+          toolOutputs.push({
+            name: msg.name,
+            output: parsed
+          });
+        } catch {
+          // non-JSON message, skip
+        }
       }
     }
 
     res.status(200).json({
       reply: lastMessage?.content || "I have processed your request.",
       tripId: result.tripId || tripId,
-      toolsUsed: [...new Set(toolExecutions)]
+      threadId: activeThreadId,
+      toolsUsed: [...new Set(toolExecutions)],
+      toolOutputs
     });
   } catch (error) {
     console.error("[AgentController] Error during agent execution:", error);

@@ -151,7 +151,7 @@ export async function searchTrains({ origin, destination, departureDate, passeng
         toStationCode: destStation,
         dateOfJourney: departureDate
       },
-      timeout: 10000
+      timeout: 25000
     });
 
     const rawTrains = response.data?.data || [];
@@ -243,16 +243,14 @@ export async function searchTrains({ origin, destination, departureDate, passeng
     return normalizedTrains;
   } catch (error) {
     if (error.response?.status === 429) {
-      console.warn(
-        `[TrainService] RapidAPI IRCTC monthly quota reached (429). Monthly limit on Basic free tier is 10 requests. Check https://rapidapi.com/developer/dashboard.`
-      );
+      const msg = "RapidAPI IRCTC monthly quota reached (429). Monthly limit on Basic free tier is 10 requests.";
+      console.warn(`[TrainService] ${msg}`);
+      throw new Error(msg);
     } else {
-      console.error(
-        `[TrainService] Train search failed for ${originStation}->${destStation} on ${departureDate}:`,
-        error.response?.data?.message || error.message
-      );
+      const msg = error.response?.data?.message || error.message;
+      console.error(`[TrainService] Train search failed for ${originStation}->${destStation} on ${departureDate}:`, msg);
+      throw new Error(`IRCTC Train API error (${originStation}->${destStation}): ${msg}`);
     }
-    return [];
   }
 }
 
