@@ -8,6 +8,8 @@ import {
   Clock,
   CloudSun,
   CreditCard,
+  Download,
+  FileText,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -21,6 +23,7 @@ import { FlightCard } from '@/components/travel/flight-card'
 import { TrainCard } from '@/components/travel/train-card'
 import { HotelCard } from '@/components/travel/hotel-card'
 import { buttonVariants, Button } from '@/components/ui/button'
+import { downloadTripBillPdf } from '@/lib/generateTripPdf'
 import { inr } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
@@ -253,29 +256,114 @@ export function ChatInvoiceCard({ invoice, onPay, isPaying = false }) {
   )
 }
 
-// ── User-Friendly Itinerary Preview Card ──────────────────────────────────────
-export function ItineraryPreview({ days = [], destination = 'Jaipur', estimatedBudget = 25000, image }) {
-  const [activeDayIdx, setActiveDayIdx] = useState(0)
-  const previewDays = days.length > 0 ? days : [
-    {
-      day: 1,
-      title: 'Arrival & Historic Walled City',
-      stops: [{ name: 'City Palace' }, { name: 'Hawa Mahal' }, { name: 'Johari Bazaar' }],
-    },
-    {
-      day: 2,
-      title: 'Amer Fort & Hilltop Forts',
-      stops: [{ name: 'Amer Fort' }, { name: 'Jaigarh Fort' }, { name: 'Nahargarh Sunset' }],
-    },
-    {
-      day: 3,
-      title: 'Astronomy & Heritage Banquet',
-      stops: [{ name: 'Jantar Mantar' }, { name: 'Jal Mahal' }, { name: 'Chokhi Dhani' }],
-    },
-  ]
+// ── Confirmed Booking Receipt & PDF Boarding Pass Card ────────────────────────
+export function BookingReceiptCard({ receipt }) {
+  if (!receipt) return null
 
-  const activeDay = previewDays[activeDayIdx] || previewDays[0]
+  return (
+    <div className="my-3 overflow-hidden rounded-3xl border border-emerald-500/30 bg-emerald-500/5 p-5 shadow-soft animate-in fade-in zoom-in-95 duration-500">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-soft">
+            <FileText className="size-5" />
+          </span>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              Booking Confirmed · Razorpay Verified
+            </p>
+            <h3 className="font-serif text-lg font-semibold text-foreground">
+              Bill, Boarding Pass &amp; Itinerary PDF Ready
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Booking ID: <span className="font-mono font-medium text-foreground">{receipt.bookingId}</span>
+            </p>
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          onClick={() => downloadTripBillPdf(receipt)}
+          className="rounded-full px-5 text-xs font-semibold cursor-pointer shadow-soft"
+        >
+          <Download className="size-4 mr-1.5" />
+          Download PDF Bill &amp; Pass
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// ── Neo4j Initial City Graph + Top 5 Destinations Card ────────────────────────
+export function DestinationGraphCard({ city, existingGraph, initialGraphCreated, destinations = [] }) {
+  if (!destinations || destinations.length === 0) return null
+
+  return (
+    <section aria-label="Discovered Top 5 Destinations" className="my-3 rounded-3xl border bg-card p-4 sm:p-5 shadow-soft">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b">
+        <div className="flex items-center gap-2">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <MapPin className="size-4" />
+          </span>
+          <div>
+            <h3 className="font-serif text-lg font-semibold">Top {destinations.length} Destinations in {city}</h3>
+            <p className="text-[11px] text-muted-foreground">
+              Phase 1 Neo4j Knowledge Graph · OSRM Road Network Ready
+            </p>
+          </div>
+        </div>
+        <span
+          className={cn(
+            'rounded-full px-3 py-1 text-[11px] font-semibold',
+            existingGraph
+              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+              : 'bg-primary/10 text-primary'
+          )}
+        >
+          {existingGraph ? '⚡ Reused Existing Neo4j Graph' : initialGraphCreated ? '✓ Initial Neo4j Graph Built' : 'Graph Ready'}
+        </span>
+      </div>
+
+      <ol className="mt-3 grid gap-2 sm:grid-cols-2">
+        {destinations.map((d, idx) => (
+          <li key={d.id || idx} className="flex items-start gap-2.5 rounded-2xl border bg-background p-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+              {idx + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-xs font-semibold text-foreground truncate">{d.name}</p>
+                {d.category && (
+                  <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground shrink-0">
+                    {d.category}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-muted-foreground line-clamp-2">{d.description}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+// ── User-Friendly Itinerary Preview Card ──────────────────────────────────────
+export function ItineraryPreview({
+  days = [],
+  destination = 'Jaipur',
+  estimatedBudget = 25000,
+  image,
+  optimizedRoute = null,
+}) {
+  const [activeDayIdx, setActiveDayIdx] = useState(0)
+  const previewDays = days.length > 0 ? days : optimizedRoute?.days || []
+  const activeDay = previewDays[activeDayIdx] || previewDays[0] || { day: 1, title: 'Optimized Loop', stops: [] }
   const heroImage = image || '/images/jaipur.png'
+
+  const legs = optimizedRoute?.legs || []
+  const startHotel = optimizedRoute?.startAndEndHotel?.name
+  const totalKm = optimizedRoute?.totalDistanceKm
+  const totalMins = optimizedRoute?.totalDurationMins
 
   return (
     <section aria-label="Itinerary preview" className="my-3 overflow-hidden rounded-3xl border bg-card shadow-soft">
@@ -290,59 +378,96 @@ export function ItineraryPreview({ days = [], destination = 'Jaipur', estimatedB
         <div className="absolute right-4 bottom-3 left-4 flex items-end justify-between text-background">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground backdrop-blur-md mb-1">
-              <Sparkles className="size-3" /> Zero-Backtracking Optimized
+              <Sparkles className="size-3" /> Exact Bitmask TSP · OSRM Road Matrix
             </span>
             <p className="font-serif text-3xl leading-none">{destination}</p>
           </div>
           <p className="text-right text-xs">
-            <span className="opacity-80">Est. Total</span>
-            <span className="block text-base font-semibold">{inr(estimatedBudget)}</span>
+            {totalKm !== undefined ? (
+              <>
+                <span className="opacity-80">Total Loop</span>
+                <span className="block text-base font-semibold">{totalKm} km · {totalMins} mins</span>
+              </>
+            ) : (
+              <>
+                <span className="opacity-80">Est. Total</span>
+                <span className="block text-base font-semibold">{inr(estimatedBudget)}</span>
+              </>
+            )}
           </p>
         </div>
       </div>
 
-      {/* Day Selector Pills */}
-      <div className="flex gap-1.5 border-b bg-secondary/30 p-2 overflow-x-auto">
-        {previewDays.map((d, idx) => (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => setActiveDayIdx(idx)}
-            className={cn(
-              'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors shrink-0',
-              activeDayIdx === idx
-                ? 'bg-foreground text-background font-semibold shadow-xs'
-                : 'text-muted-foreground hover:bg-secondary'
-            )}
-          >
-            Day {d.day || idx + 1}
-          </button>
-        ))}
-      </div>
-
-      {/* Active Day Details */}
-      <div className="p-4">
-        <div className="flex items-center justify-between">
-          <h4 className="text-sm font-semibold">{activeDay.title || `Day ${activeDayIdx + 1} Sights`}</h4>
-          <span className="text-xs text-muted-foreground">
-            {activeDay.stops?.length || 3} curated stops
-          </span>
+      {/* Exact TSP Legs Summary if available */}
+      {legs.length > 0 ? (
+        <div className="p-4">
+          {startHotel && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              Starts &amp; ends at <strong className="text-foreground">{startHotel}</strong> · {legs.length} OSRM road segments
+            </p>
+          )}
+          <ol className="divide-y divide-border/60">
+            {legs.map((leg, idx) => (
+              <li key={idx} className="flex items-center justify-between gap-3 py-2 text-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
+                    {leg.step || idx + 1}
+                  </span>
+                  <span className="truncate font-medium text-foreground">
+                    {leg.from} <span className="text-primary mx-1">→</span> {leg.to}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                  {leg.distanceKm} km · {leg.durationMins} min
+                </span>
+              </li>
+            ))}
+          </ol>
         </div>
+      ) : (
+        <>
+          <div className="flex gap-1.5 border-b bg-secondary/30 p-2 overflow-x-auto">
+            {previewDays.map((d, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setActiveDayIdx(idx)}
+                className={cn(
+                  'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors shrink-0',
+                  activeDayIdx === idx
+                    ? 'bg-foreground text-background font-semibold shadow-xs'
+                    : 'text-muted-foreground hover:bg-secondary'
+                )}
+              >
+                Day {d.day || idx + 1}
+              </button>
+            ))}
+          </div>
 
-        <ul className="mt-3 divide-y divide-border/60">
-          {(activeDay.stops || []).map((stop, sIdx) => (
-            <li key={sIdx} className="flex items-center gap-3 py-2 text-xs">
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
-                {sIdx + 1}
+          <div className="p-4">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold">{activeDay.title || `Day ${activeDayIdx + 1} Sights`}</h4>
+              <span className="text-xs text-muted-foreground">
+                {activeDay.stops?.length || 0} curated stops
               </span>
-              <span className="font-medium text-foreground">{stop.name || stop.title}</span>
-              {stop.duration && (
-                <span className="ml-auto text-muted-foreground text-[11px]">{stop.duration}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
+            </div>
+
+            <ul className="mt-3 divide-y divide-border/60">
+              {(activeDay.stops || []).map((stop, sIdx) => (
+                <li key={sIdx} className="flex items-center gap-3 py-2 text-xs">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
+                    {sIdx + 1}
+                  </span>
+                  <span className="font-medium text-foreground">{stop.name || stop.title}</span>
+                  {stop.duration && (
+                    <span className="ml-auto text-muted-foreground text-[11px]">{stop.duration}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
 
       <div className="flex items-center justify-between gap-3 border-t bg-secondary/50 px-4 py-3">
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

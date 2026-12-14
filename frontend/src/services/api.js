@@ -52,4 +52,9 @@ export const agentApi = {
     return api.post('/agent/chat', payload).then((res) => res.data)
   },
   getStatus: () => api.get('/agent/status').then((res) => res.data),
+
+  // LangGraph HITL + Neo4j + OSRM Destination Planning Endpoints
+  startDestinationPlan: (payload) => api.post('/agent/plan/start', payload).then((res) => res.data),
+  resumeDestinationPlan: (payload) => api.post('/agent/plan/resume', payload).then((res) => res.data),
+  getDestinationPlanState: (threadId) => api.get(`/agent/plan/${threadId}`).then((res) => res.data),
 }

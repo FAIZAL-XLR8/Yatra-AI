@@ -1,6 +1,7 @@
 import axios from "axios";
 import { getNeo4jSession } from "../config/neo4j.js";
 import { discoverAttractions, getRoadRoute } from "./attractionGraphService.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 import Trip from "../models/Trip.js";
 
 // ─── Resolve hotel coordinates via OpenStreetMap ──────────────────────────────
@@ -33,20 +34,21 @@ async function resolveCoordinates(hotelName, city) {
 //  to order attractions — Neo4j is only for hotel↔attraction distances.
 //
 export async function linkHotelToAttractions({ tripId, destinationCity, hotelId, hotelName, latitude, longitude }) {
-  if (!destinationCity || !hotelName) throw new Error("destinationCity and hotelName are required.");
+  const canonicalCity = normalizeCityName(destinationCity);
+  if (!canonicalCity || !hotelName) throw new Error("destinationCity and hotelName are required.");
 
   // 1. Resolve hotel coordinates
   let lat = parseFloat(latitude), lon = parseFloat(longitude);
   if (!lat || !lon || isNaN(lat) || isNaN(lon)) {
-    const resolved = await resolveCoordinates(hotelName, destinationCity);
-    if (!resolved) throw new Error(`Cannot resolve coordinates for "${hotelName}" in "${destinationCity}".`);
+    const resolved = await resolveCoordinates(hotelName, canonicalCity);
+    if (!resolved) throw new Error(`Cannot resolve coordinates for "${hotelName}" in "${canonicalCity}".`);
     lat = resolved.latitude;
     lon = resolved.longitude;
   }
 
   // 2. Discover attractions for this city via OpenStreetMap
-  const attractions = await discoverAttractions(destinationCity);
-  if (!attractions.length) throw new Error(`No attractions found for "${destinationCity}".`);
+  const attractions = await discoverAttractions(canonicalCity);
+  if (!attractions.length) throw new Error(`No attractions found for "${canonicalCity}".`);
 
   // 3. Compute OSRM road distance from hotel to each attraction
   const edges = [];
@@ -55,21 +57,15 @@ export async function linkHotelToAttractions({ tripId, destinationCity, hotelId,
     edges.push({ attractionId: attr.id, distanceKm, durationMins });
   }
 
-  // 4. Write to Neo4j
-  const cleanCity = destinationCity.trim().toLowerCase();
-  const cleanHotelId = hotelId || `hotel_${hotelName.toLowerCase().replace(/\W/g, "_").slice(0, 24)}`;
+  // 4. Use a session-scoped temporary hotel node in Neo4j, then clean up temporary hotel nodes
+  const cleanCity = canonicalCity.toLowerCase();
+  const planningSessionId = `legacy_${tripId || Date.now()}`;
+  const cleanHotelId = `${planningSessionId}::${hotelId || `hotel_${hotelName.toLowerCase().replace(/\W/g, "_").slice(0, 24)}`}`;
   const session = getNeo4jSession();
 
   if (session) {
     try {
-      // Upsert hotel node
-      await session.run(
-        `MERGE (h:Hotel { id: $id })
-         SET h.name = $name, h.city = $city, h.latitude = $lat, h.longitude = $lon`,
-        { id: cleanHotelId, name: hotelName, city: cleanCity, lat, lon }
-      );
-
-      // Upsert attraction nodes
+      // Upsert permanent attraction nodes (never storing hotels permanently)
       await session.run(
         `UNWIND $attractions AS a
          MERGE (n:Attraction { id: a.id })
@@ -78,18 +74,33 @@ export async function linkHotelToAttractions({ tripId, destinationCity, hotelId,
         { attractions }
       );
 
-      // Create Hotel → Attraction edges with OSRM distances
+      // Create temporary hotel node + routes scoped to planningSessionId
       await session.run(
-        `UNWIND $edges AS e
-         MATCH (h:Hotel { id: $hotelId })
-         MATCH (a:Attraction { id: e.attractionId })
-         MERGE (h)-[r:ROAD_ROUTE]->(a)
-         SET r.distanceKm = e.distanceKm, r.durationMins = e.durationMins`,
-        { hotelId: cleanHotelId, edges }
+        `MERGE (h:TempHotel { tempId: $id })
+         SET h.planningSessionId = $planningSessionId,
+             h.name = $name, h.city = $city, h.latitude = $lat, h.longitude = $lon`,
+        { id: cleanHotelId, planningSessionId, name: hotelName, city: cleanCity, lat, lon }
       );
 
-      console.log(`[HotelGraph] Linked "${hotelName}" → ${attractions.length} attractions in Neo4j`);
+      await session.run(
+        `UNWIND $edges AS e
+         MATCH (h:TempHotel { tempId: $hotelId, planningSessionId: $planningSessionId })
+         MATCH (a:Attraction { id: e.attractionId })
+         MERGE (h)-[r:TEMP_ROAD_ROUTE]->(a)
+         SET r.planningSessionId = $planningSessionId,
+             r.distanceKm = e.distanceKm, r.durationMins = e.durationMins`,
+        { hotelId: cleanHotelId, planningSessionId, edges }
+      );
     } finally {
+      // Always clean up temporary hotel node so permanent graph stays hotel-free
+      try {
+        await session.run(
+          `MATCH (h:TempHotel { planningSessionId: $planningSessionId }) DETACH DELETE h`,
+          { planningSessionId }
+        );
+      } catch (cleanupErr) {
+        console.warn("[HotelGraph] Temporary hotel cleanup warning:", cleanupErr.message);
+      }
       await session.close();
     }
   }
@@ -105,7 +116,7 @@ export async function linkHotelToAttractions({ tripId, destinationCity, hotelId,
   }
 
   return {
-    hotelId: cleanHotelId, hotelName, city: destinationCity,
+    hotelId: cleanHotelId, hotelName, city: canonicalCity,
     latitude: lat, longitude: lon,
     attractionsLinked: attractions.length,
     routesCreated: edges.length

@@ -1,0 +1,1119 @@
+import crypto from "crypto";
+import axios from "axios";
+import { StateGraph, START, END, MemorySaver, interrupt } from "@langchain/langgraph";
+import { ChatGroq } from "@langchain/groq";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
+import { DestinationPlanningState } from "./state.js";
+import { config as envConfig } from "../config/env.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
+import { searchFlights } from "../services/flightService.js";
+import { searchTrains, getLiveTrainFare } from "../services/trainService.js";
+import { searchHotels, geocodeLandmark } from "../services/hotelService.js";
+import { getOsrmTableMatrix, isValidCoordinate } from "../services/osrmService.js";
+import {
+  checkCityGraphInNeo4j,
+  saveInitialCityGraphInNeo4j,
+  createTemporaryHotelGraphInNeo4j,
+  readTemporaryGraphMatricesFromNeo4j,
+  deleteTemporaryHotelGraphInNeo4j
+} from "../services/cityGraphNeo4jService.js";
+import { solveExactBitmaskTsp } from "../services/tspSolver.js";
+import { getNeo4jSession } from "../config/neo4j.js";
+
+/**
+ * Validates and normalizes mandatory search inputs BEFORE executing parallel flight/train searches.
+ */
+export function validatePlanningInputs({
+  origin,
+  destination,
+  selectedCity,
+  departureDate,
+  passengers = 1
+}) {
+  const normalizedOrigin = normalizeCityName(origin);
+  const normalizedDestination = normalizeCityName(selectedCity || destination);
+
+  if (!normalizedOrigin) {
+    throw new Error("Origin city is required before starting trip planning.");
+  }
+  if (!normalizedDestination) {
+    throw new Error("Destination city is required before starting trip planning.");
+  }
+  if (normalizedOrigin.toLowerCase() === normalizedDestination.toLowerCase()) {
+    throw new Error("Origin and destination cities cannot be the same.");
+  }
+  if (!departureDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(departureDate).trim())) {
+    throw new Error("A valid departureDate (YYYY-MM-DD) is required before searching flights and trains.");
+  }
+  const pax = Number(passengers) || 1;
+  if (pax < 1) {
+    throw new Error("Passenger count must be at least 1.");
+  }
+
+  return {
+    origin: normalizedOrigin,
+    selectedCity: normalizedDestination,
+    departureDate: String(departureDate).trim(),
+    passengers: pax
+  };
+}
+
+function createStreamingGroqModel() {
+  if (!envConfig.groqApiKey) return null;
+  return new ChatGroq({
+    apiKey: envConfig.groqApiKey,
+    model: "openai/gpt-oss-20b",
+    temperature: 0.2,
+    streaming: true
+  });
+}
+
+/**
+ * Categorizes an OpenStreetMap place into clean travel categories.
+ */
+function categorisePlace(osmType = "", osmClass = "", name = "") {
+  const s = `${osmType} ${osmClass} ${name}`.toLowerCase();
+  if (s.includes("fort") || s.includes("castle") || s.includes("citadel")) return "FORT";
+  if (s.includes("palace") || s.includes("mahal") || s.includes("haveli")) return "PALACE";
+  if (s.includes("temple") || s.includes("church") || s.includes("basilica") || s.includes("mosque")) return "HERITAGE_SHRINE";
+  if (s.includes("museum")) return "MUSEUM";
+  if (s.includes("monument") || s.includes("memorial") || s.includes("ruin")) return "MONUMENT";
+  if (s.includes("beach")) return "BEACH";
+  if (s.includes("park") || s.includes("garden") || s.includes("lake") || s.includes("zoo")) return "NATURE";
+  return "LANDMARK";
+}
+
+/**
+ * Fetches a real description from Wikipedia REST API for a given landmark (with graceful fallback).
+ */
+async function fetchWikipediaSummary(placeName, city) {
+  for (const title of [placeName, `${placeName}, ${city}`]) {
+    try {
+      const slug = encodeURIComponent(title.replace(/\s+/g, "_"));
+      const { data } = await axios.get(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`, {
+        headers: { "User-Agent": "YatraAI/1.0 (contact@yatra.ai)" },
+        timeout: 4000
+      });
+      if (data?.extract && data.type !== "disambiguation") {
+        return data.extract.split(". ").slice(0, 2).join(". ").trim() + ".";
+      }
+    } catch {
+      // Skip if article does not exist for exact title
+    }
+  }
+  return null;
+}
+
+/**
+ * Discovers top N real destinations in a normalized city via OpenStreetMap Nominatim
+ * and enriches all N in parallel via Promise.all().
+ * Never fabricates destinations, coordinates, or ratings.
+ */
+export async function discoverTopDestinationsReal(city, travelPreferences = {}) {
+  const canonicalCity = normalizeCityName(city);
+  const count = Math.min(5, Math.max(1, Number(travelPreferences.numberOfDestinations) || 5));
+  const theme = String(travelPreferences.travelTheme || "Heritage and Forts").trim();
+
+  // 1. Geocode the city center first to bound landmark searches within ~35 km
+  let viewboxParam = null;
+  let cityLat = null;
+  let cityLon = null;
+  try {
+    const centerRes = await axios.get("https://nominatim.openstreetmap.org/search", {
+      params: { q: `${canonicalCity}, India`, format: "json", limit: 1 },
+      headers: { "User-Agent": "YatraAI/1.0 (contact@yatra.ai)" },
+      timeout: 7000
+    });
+    if (centerRes.data?.[0]?.lat && centerRes.data?.[0]?.lon) {
+      cityLat = parseFloat(centerRes.data[0].lat);
+      cityLon = parseFloat(centerRes.data[0].lon);
+      viewboxParam = `${cityLon - 0.35},${cityLat + 0.35},${cityLon + 0.35},${cityLat - 0.35}`;
+    }
+  } catch {
+    // Continue without viewbox if center lookup fails
+  }
+
+  // 2. Build clean landmark queries tailored to travelTheme
+  const themeLower = theme.toLowerCase();
+  const primaryQueries = [];
+  if (themeLower.includes("fort") || themeLower.includes("heritage") || themeLower.includes("history")) {
+    primaryQueries.push(
+      `fort in ${canonicalCity}`,
+      `museum in ${canonicalCity}`,
+      `monument in ${canonicalCity}`,
+      `temple in ${canonicalCity}`,
+      `palace in ${canonicalCity}`,
+      `church in ${canonicalCity}`
+    );
+  } else if (themeLower.includes("beach") || themeLower.includes("coast")) {
+    primaryQueries.push(`beach in ${canonicalCity}`, `fort in ${canonicalCity}`, `church in ${canonicalCity}`, `museum in ${canonicalCity}`, `temple in ${canonicalCity}`);
+  } else if (themeLower.includes("spiritual") || themeLower.includes("temple")) {
+    primaryQueries.push(`temple in ${canonicalCity}`, `ghat in ${canonicalCity}`, `church in ${canonicalCity}`, `monument in ${canonicalCity}`, `ashram in ${canonicalCity}`);
+  } else {
+    primaryQueries.push(`tourist attraction in ${canonicalCity}`, `fort in ${canonicalCity}`, `museum in ${canonicalCity}`, `temple in ${canonicalCity}`, `monument in ${canonicalCity}`);
+  }
+
+  const secondaryQueries = [
+    `tourist attraction in ${canonicalCity}`,
+    `memorial in ${canonicalCity}`,
+    `park in ${canonicalCity}`,
+    `garden in ${canonicalCity}`,
+    `zoo in ${canonicalCity}`,
+    `lake in ${canonicalCity}`
+  ];
+
+  const citySlug = canonicalCity.toLowerCase().replace(/\W/g, "_");
+  const seenNames = new Set();
+  const candidates = [];
+  const skipGeneric = new Set(["temple", "church", "museum", "fort", "palace", "beach", "park", "garden", "tourist boats", "india tourism"]);
+  const excludeTypes = new Set(["restaurant", "cafe", "fast_food", "bar", "pub", "hotel", "guest_house", "hostel", "bakery", "shop", "supermarket"]);
+
+  async function collectFromQueries(queryList) {
+    const responses = await Promise.allSettled(
+      queryList.map((q) =>
+        axios.get("https://nominatim.openstreetmap.org/search", {
+          params: {
+            q,
+            format: "json",
+            limit: 6,
+            extratags: 1,
+            ...(viewboxParam ? { viewbox: viewboxParam, bounded: 1 } : {})
+          },
+          headers: { "User-Agent": "YatraAI/1.0 (contact@yatra.ai)" },
+          timeout: 9000
+        })
+      )
+    );
+
+    const buckets = responses
+      .filter((r) => r.status === "fulfilled" && Array.isArray(r.value?.data))
+      .map((r) => r.value.data);
+
+    const rawItems = [];
+    const maxLen = Math.max(0, ...buckets.map((b) => b.length));
+    for (let i = 0; i < maxLen; i++) {
+      for (const b of buckets) {
+        if (b[i]) rawItems.push(b[i]);
+      }
+    }
+
+    for (const item of rawItems) {
+      if (candidates.length >= count) break;
+      const name = item.display_name?.split(",")[0]?.trim();
+      const lat = parseFloat(item.lat);
+      const lon = parseFloat(item.lon);
+
+      if (!name || name.length < 4 || seenNames.has(name.toLowerCase())) continue;
+      if (name.toLowerCase() === canonicalCity.toLowerCase() || skipGeneric.has(name.toLowerCase())) continue;
+      if (excludeTypes.has(String(item.type || "").toLowerCase())) continue;
+      if (/tourism development|office|assembly constituency|district|udupi|sweet/i.test(name)) continue;
+      if (!isValidCoordinate(lat, lon)) continue;
+
+      if (cityLat !== null && cityLon !== null) {
+        const approxDeg = Math.hypot(lat - cityLat, lon - cityLon);
+        if (approxDeg > 0.45) continue;
+      }
+
+      seenNames.add(name.toLowerCase());
+      candidates.push({ item, name, lat, lon });
+    }
+  }
+
+  await collectFromQueries(primaryQueries);
+  if (candidates.length < count) {
+    await collectFromQueries(secondaryQueries);
+  }
+
+  if (candidates.length < count) {
+    throw new Error(
+      `Destination discovery found only ${candidates.length} valid real destinations for "${canonicalCity}", fewer than the required ${count}.`
+    );
+  }
+
+  // Enrich all N destinations concurrently via Promise.all() — never invent synthetic ratings
+  const enriched = await Promise.all(
+    candidates.slice(0, count).map(async ({ item, name, lat, lon }, idx) => {
+      const wikiSummary = await fetchWikipediaSummary(name, canonicalCity);
+      const category = categorisePlace(item.type, item.class, name);
+      const slug = name.toLowerCase().replace(/[^\w]/g, "_").slice(0, 22);
+
+      return {
+        id: `${citySlug}_${slug}_${idx + 1}`,
+        name,
+        description: wikiSummary || `${name} (${item.display_name})`,
+        latitude: lat,
+        longitude: lon,
+        category,
+        rating: null,
+        city: canonicalCity
+      };
+    })
+  );
+
+  return enriched;
+}
+
+/**
+ * Helper to invoke a streaming LLM cleanly inside a LangGraph node while forwarding `config`
+ * so `app.streamEvents(..., { version: "v2" })` emits real token-by-token events.
+ */
+async function streamLlmNarrative(llmFactory, systemPrompt, userPrompt, fallbackText, runnableConfig) {
+  try {
+    const model = typeof llmFactory === "function" ? llmFactory() : llmFactory;
+    if (!model) return fallbackText;
+    const response = await model.invoke(
+      [new SystemMessage(systemPrompt), new HumanMessage(userPrompt)],
+      runnableConfig
+    );
+    const content =
+      typeof response?.content === "string"
+        ? response.content
+        : Array.isArray(response?.content)
+        ? response.content.map((c) => c?.text || "").join("")
+        : "";
+    return content.trim() || fallbackText;
+  } catch (err) {
+    console.warn("[DestinationPlanningGraph] Streaming LLM summary fallback:", err.message);
+    return fallbackText;
+  }
+}
+
+/**
+ * Builds the unified compiled LangGraph StateGraph for Yatra AI Trip Planning:
+ *
+ * START
+ *   ├── flight_search (parallel)
+ *   └── train_search  (parallel)
+ *          ↓
+ *   summarize_transport (real streaming LLM tokens)
+ *          ↓
+ *   transport_selection_interrupt (HITL Gate #1: interrupt() + Command({ resume }))
+ *          ↓
+ *   check_existing_city_graph (Neo4j permanent destination graph check)
+ *     ├── [exists & complete] ──────────────────────────┐
+ *     └── [missing/incomplete] → fetch_top_destinations → build_initial_city_graph
+ *                                                       ↓
+ *                                                 hotel_search (ALWAYS fresh!)
+ *                                                       ↓
+ *                                               summarize_hotels (real streaming LLM tokens)
+ *                                                       ↓
+ *                                          hotel_selection_interrupt (HITL Gate #2)
+ *                                                       ↓
+ *                                            create_temporary_graph (isolated planningSessionId)
+ *                                                       ↓
+ *                                          complete_temporary_graph_osrm (OSRM hotel↔dest routes)
+ *                                                       ↓
+ *                                           optimize_destination_order (Exact Bitmask TSP)
+ *                                                       ↓
+ *                                              return_itinerary (real streaming LLM summary)
+ *                                                       ↓
+ *                                            delete_temporary_graph (guaranteed cleanup)
+ *                                                       ↓
+ *                                                      END
+ */
+export function buildDestinationPlanningGraph({
+  sessionFactory = getNeo4jSession,
+  flightSearcher = searchFlights,
+  trainSearcher = searchTrains,
+  liveTrainFareFetcher = getLiveTrainFare,
+  discoverer = discoverTopDestinationsReal,
+  hotelSearcher = searchHotels,
+  matrixCalculator = getOsrmTableMatrix,
+  landmarkGeocoder = geocodeLandmark,
+  llmFactory = createStreamingGroqModel,
+  checkpointer = new MemorySaver()
+} = {}) {
+  async function safeCleanupTempGraph(planningSessionId) {
+    if (!planningSessionId) return;
+    try {
+      await deleteTemporaryHotelGraphInNeo4j(planningSessionId, { sessionFactory });
+    } catch (cleanupErr) {
+      console.error(
+        `[DestinationPlanningGraph] Cleanup warning for session "${planningSessionId}":`,
+        cleanupErr.message
+      );
+    }
+  }
+
+  // ── Node 1A: Parallel Flight Search ────────────────────────────────────────
+  async function flightSearchNode(state) {
+    const validated = validatePlanningInputs({
+      origin: state.origin,
+      selectedCity: state.selectedCity,
+      departureDate: state.departureDate,
+      passengers: state.passengers
+    });
+
+    try {
+      const flights = await flightSearcher({
+        origin: validated.origin,
+        destination: validated.selectedCity,
+        departureDate: validated.departureDate,
+        passengers: validated.passengers
+      });
+      const list = Array.isArray(flights) ? flights.slice(0, 10) : [];
+      return {
+        origin: validated.origin,
+        selectedCity: validated.selectedCity,
+        flightResults: list,
+        flightSearchStatus: list.length > 0 ? "success" : "empty",
+        flightError: null,
+        stage: "SEARCHING_TRANSPORT"
+      };
+    } catch (err) {
+      return {
+        origin: validated.origin,
+        selectedCity: validated.selectedCity,
+        flightResults: [],
+        flightSearchStatus: "error",
+        flightError: err.message || "Flight search failed.",
+        errors: [`Flight search failed: ${err.message}`],
+        stage: "SEARCHING_TRANSPORT"
+      };
+    }
+  }
+
+  // ── Node 1B: Parallel Train Search ─────────────────────────────────────────
+  async function trainSearchNode(state) {
+    const validated = validatePlanningInputs({
+      origin: state.origin,
+      selectedCity: state.selectedCity,
+      departureDate: state.departureDate,
+      passengers: state.passengers
+    });
+
+    try {
+      const trains = await trainSearcher({
+        origin: validated.origin,
+        destination: validated.selectedCity,
+        departureDate: validated.departureDate,
+        passengers: validated.passengers
+      });
+      const list = Array.isArray(trains) ? trains.slice(0, 10) : [];
+      return {
+        trainResults: list,
+        trainSearchStatus: list.length > 0 ? "success" : "empty",
+        trainError: null,
+        stage: "SEARCHING_TRANSPORT"
+      };
+    } catch (err) {
+      return {
+        trainResults: [],
+        trainSearchStatus: "error",
+        trainError: err.message || "Train search failed.",
+        errors: [`Train search failed: ${err.message}`],
+        stage: "SEARCHING_TRANSPORT"
+      };
+    }
+  }
+
+  // ── Node 2: Collect Parallel Transport Results & Stream Real LLM Intro ─────
+  async function summarizeTransportNode(state, runnableConfig) {
+    const flights = state.flightResults || [];
+    const trains = state.trainResults || [];
+    const flightErr = state.flightError;
+    const trainErr = state.trainError;
+
+    // If BOTH transport searches failed, fail loudly without fabricating options
+    if (state.flightSearchStatus === "error" && state.trainSearchStatus === "error") {
+      throw new Error(
+        `Both flight and train searches failed. Flights: ${flightErr} | Trains: ${trainErr}`
+      );
+    }
+
+    if (flights.length === 0 && trains.length === 0) {
+      const details = [
+        flightErr ? `Flights error: ${flightErr}` : "Flights: 0 found",
+        trainErr ? `Trains error: ${trainErr}` : "Trains: 0 found"
+      ].join(" | ");
+      throw new Error(
+        `No available flights or trains found from ${state.origin} to ${state.selectedCity} on ${state.departureDate} (${details}).`
+      );
+    }
+
+    const fallbackMsg = `Found ${flights.length} flight(s) and ${trains.length} train(s) from ${state.origin} to ${state.selectedCity} on ${state.departureDate}. Please select your preferred transport option below to continue.`;
+
+    const systemPrompt =
+      "You are Yatra AI. Briefly summarize the live transport search results in 2 concise sentences without inventing any flight numbers, train numbers, or prices not present in the facts. Prompt the user to select a card below.";
+    const userPrompt = JSON.stringify({
+      origin: state.origin,
+      destination: state.selectedCity,
+      departureDate: state.departureDate,
+      flightsCount: flights.length,
+      cheapestFlightInr: flights[0]?.priceInr ?? null,
+      trainsCount: trains.length,
+      cheapestTrainInr: trains[0]?.priceInr ?? null,
+      flightWarning: flightErr,
+      trainWarning: trainErr
+    });
+
+    const summary = await streamLlmNarrative(
+      llmFactory,
+      systemPrompt,
+      userPrompt,
+      fallbackMsg,
+      runnableConfig
+    );
+
+    return {
+      assistantSummary: summary,
+      stage: "AWAITING_TRANSPORT_SELECTION"
+    };
+  }
+
+  // ── Node 3: HITL Interrupt #1 — Transport Selection ────────────────────────
+  async function transportSelectionInterruptNode(state) {
+    const selectedTransport = interrupt({
+      type: "TRANSPORT_SELECTION",
+      threadId: state.threadId,
+      planningSessionId: state.planningSessionId,
+      origin: state.origin,
+      selectedCity: state.selectedCity,
+      departureDate: state.departureDate,
+      flightResults: state.flightResults || [],
+      trainResults: state.trainResults || [],
+      flightError: state.flightError || null,
+      trainError: state.trainError || null,
+      message: `Select your preferred flight or train from ${state.origin} to ${state.selectedCity}.`
+    });
+
+    if (!selectedTransport || typeof selectedTransport !== "object") {
+      throw new Error("A valid selectedTransport object is required to resume after transport selection.");
+    }
+
+    const transportType = String(selectedTransport.type || "").toUpperCase();
+    if (!["FLIGHT", "TRAIN"].includes(transportType)) {
+      throw new Error("selectedTransport.type must be 'FLIGHT' or 'TRAIN'.");
+    }
+
+    let finalTransport = { ...selectedTransport, type: transportType };
+
+    // Optional live IRCTC fare verification on train selection
+    if (transportType === "TRAIN" && liveTrainFareFetcher) {
+      try {
+        const trainNo =
+          selectedTransport.trainNo ||
+          selectedTransport.trainNumber ||
+          (String(selectedTransport.identifier || "").match(/^(\d+)/)?.[1] || null);
+        const fromStationCode = selectedTransport.from || selectedTransport.origin;
+        const toStationCode = selectedTransport.to || selectedTransport.destination;
+        const preferredClass = selectedTransport.travelClass || selectedTransport.fareClass || null;
+
+        if (trainNo && fromStationCode && toStationCode) {
+          const fareRes = await liveTrainFareFetcher({
+            trainNo,
+            fromStationCode,
+            toStationCode,
+            preferredClass
+          });
+          if (fareRes?.liveFare) {
+            finalTransport = {
+              ...finalTransport,
+              priceInr: fareRes.liveFare,
+              price: fareRes.liveFare,
+              fareClass: fareRes.matchedClass || preferredClass,
+              isLiveFare: true,
+              fareBreakdown: fareRes.fareBreakdown || []
+            };
+          }
+        }
+      } catch (err) {
+        console.warn("[DestinationPlanningGraph] Live train fare check skipped:", err.message);
+      }
+    }
+
+    return {
+      selectedTransport: finalTransport,
+      stage: "TRANSPORT_SELECTED"
+    };
+  }
+
+  // ── Node 4: Check Permanent Neo4j City Destination Graph ───────────────────
+  async function checkExistingCityGraphNode(state) {
+    const city = normalizeCityName(state.selectedCity);
+    if (!city) {
+      throw new Error("selectedCity is required to check the city destination graph.");
+    }
+
+    try {
+      const check = await checkCityGraphInNeo4j(city, { sessionFactory });
+      const requiredEdgeCount = 5 * 4;
+      const isComplete =
+        Boolean(check.exists) &&
+        Array.isArray(check.destinations) &&
+        check.destinations.length >= 5 &&
+        Array.isArray(check.edges) &&
+        check.edges.length >= requiredEdgeCount;
+
+      if (isComplete) {
+        return {
+          selectedCity: city,
+          existingGraph: true,
+          initialGraphCreated: true,
+          destinations: check.destinations.slice(0, 5),
+          destinationEdges: check.edges,
+          stage: "CITY_GRAPH_CHECKED"
+        };
+      }
+
+      return {
+        selectedCity: city,
+        existingGraph: false,
+        initialGraphCreated: false,
+        errors: !check.neo4jAvailable
+          ? ["Neo4j unavailable — proceeding with live destination discovery and in-memory OSRM routing."]
+          : [],
+        stage: "CITY_GRAPH_CHECKED"
+      };
+    } catch (err) {
+      return {
+        selectedCity: city,
+        existingGraph: false,
+        initialGraphCreated: false,
+        errors: [`Neo4j check error: ${err.message}`],
+        stage: "CITY_GRAPH_CHECKED"
+      };
+    }
+  }
+
+  // ── Node 5: Discover Top 5 Real Destinations ───────────────────────────────
+  async function fetchTopDestinationsNode(state) {
+    const top5 = await discoverer(state.selectedCity, state.travelPreferences);
+    if (!Array.isArray(top5) || top5.length < 5) {
+      throw new Error(
+        `Destination discovery returned ${Array.isArray(top5) ? top5.length : 0} destinations for "${state.selectedCity}"; at least 5 valid destinations are required.`
+      );
+    }
+
+    for (const d of top5.slice(0, 5)) {
+      if (!d?.name || !isValidCoordinate(Number(d.latitude), Number(d.longitude))) {
+        throw new Error(`Discovered destination "${d?.name || "unknown"}" is missing valid coordinates.`);
+      }
+    }
+
+    return {
+      destinations: top5.slice(0, 5),
+      stage: "DISCOVERING_DESTINATIONS"
+    };
+  }
+
+  // ── Node 6: Build Permanent Neo4j City Destination Graph (NO hotels!) ──────
+  async function buildInitialCityGraphNode(state) {
+    const dests = state.destinations || [];
+    const errors = [];
+    const edges = [];
+
+    if (dests.length < 5) {
+      throw new Error(`Cannot build city graph for "${state.selectedCity}": fewer than 5 destinations.`);
+    }
+
+    // Calculate real Destination -> Destination OSRM road distance & duration matrix
+    const matrix = await matrixCalculator(dests);
+    for (let i = 0; i < dests.length; i++) {
+      for (let j = 0; j < dests.length; j++) {
+        if (i === j) continue;
+        const dMeters = matrix.distances?.[i]?.[j];
+        const dSecs = matrix.durations?.[i]?.[j];
+        if (
+          dMeters === null ||
+          dMeters === undefined ||
+          !Number.isFinite(Number(dMeters)) ||
+          dSecs === null ||
+          dSecs === undefined ||
+          !Number.isFinite(Number(dSecs))
+        ) {
+          throw new Error(
+            `OSRM returned missing/invalid road distance between "${dests[i].name}" and "${dests[j].name}".`
+          );
+        }
+        edges.push({
+          fromId: dests[i].id,
+          toId: dests[j].id,
+          distanceMeters: Math.round(Number(dMeters)),
+          durationSeconds: Math.round(Number(dSecs)),
+          calculatedAt: matrix.calculatedAt,
+          provider: matrix.provider || "OSRM"
+        });
+      }
+    }
+
+    try {
+      await saveInitialCityGraphInNeo4j(
+        {
+          city: state.selectedCity,
+          theme: state.travelPreferences?.travelTheme || "",
+          destinations: dests,
+          edges
+        },
+        { sessionFactory }
+      );
+    } catch (err) {
+      errors.push(`Neo4j permanent graph save warning: ${err.message}`);
+    }
+
+    return {
+      initialGraphCreated: true,
+      destinationEdges: edges,
+      errors,
+      stage: "PERMANENT_GRAPH_READY"
+    };
+  }
+
+  // ── Node 7: ALWAYS Search Fresh Hotels ─────────────────────────────────────
+  async function hotelSearchNode(state) {
+    const checkin = state.departureDate || undefined;
+    let checkout;
+    if (checkin) {
+      const nights = Math.max(1, Number(state.nights) || 3);
+      const outDate = new Date(`${checkin}T00:00:00Z`);
+      if (!Number.isNaN(outDate.getTime())) {
+        outDate.setUTCDate(outDate.getUTCDate() + nights);
+        checkout = outDate.toISOString().split("T")[0];
+      }
+    }
+
+    const hotels = await hotelSearcher({
+      destination: state.selectedCity,
+      checkin,
+      checkout,
+      passengers: state.passengers || 2,
+      max: 8
+    });
+
+    if (!Array.isArray(hotels) || hotels.length === 0) {
+      throw new Error(`Hotel search returned no available hotels in "${state.selectedCity}".`);
+    }
+
+    return {
+      hotels,
+      stage: "HOTELS_SEARCHED"
+    };
+  }
+
+  // ── Node 8: Stream Real LLM Intro for Destinations & Fresh Hotels ──────────
+  async function summarizeHotelsNode(state, runnableConfig) {
+    const destNames = (state.destinations || []).map((d) => d.name).join(", ");
+    const graphLabel = state.existingGraph
+      ? `Reused the permanent Neo4j destination graph for ${state.selectedCity}`
+      : `Built the permanent Neo4j destination graph for ${state.selectedCity} using OSRM road distances`;
+
+    const fallbackMsg = `${graphLabel} (${destNames}) and fetched ${state.hotels.length} live hotel options. Please select a hotel below to calculate your optimized route.`;
+
+    const systemPrompt =
+      "You are Yatra AI. In 2 concise sentences, tell the user whether their city destination graph was reused or newly built with 5 real landmarks, and prompt them to select one of the live hotels below. Never invent hotel names or prices.";
+    const userPrompt = JSON.stringify({
+      city: state.selectedCity,
+      reusedPermanentGraph: Boolean(state.existingGraph),
+      destinations: (state.destinations || []).map((d) => d.name),
+      hotelsCount: state.hotels.length
+    });
+
+    const summary = await streamLlmNarrative(
+      llmFactory,
+      systemPrompt,
+      userPrompt,
+      fallbackMsg,
+      runnableConfig
+    );
+
+    return {
+      assistantSummary: summary,
+      stage: "AWAITING_HOTEL_SELECTION"
+    };
+  }
+
+  // ── Node 9: HITL Interrupt #2 — Hotel Selection ────────────────────────────
+  async function hotelSelectionInterruptNode(state) {
+    const selectedHotel = interrupt({
+      type: "HOTEL_SELECTION",
+      threadId: state.threadId,
+      planningSessionId: state.planningSessionId,
+      selectedCity: state.selectedCity,
+      existingGraph: state.existingGraph,
+      destinations: state.destinations,
+      hotels: state.hotels,
+      message: `Select one hotel in ${state.selectedCity} to create your session's temporary route graph and optimize the visiting order.`
+    });
+
+    if (!selectedHotel || !selectedHotel.name) {
+      throw new Error("A valid selectedHotel object with a name is required to resume the workflow.");
+    }
+
+    let lat = Number(selectedHotel.geoCode?.latitude ?? selectedHotel.latitude);
+    let lon = Number(selectedHotel.geoCode?.longitude ?? selectedHotel.longitude);
+
+    if (!isValidCoordinate(lat, lon)) {
+      const coords = await landmarkGeocoder(selectedHotel.name, state.selectedCity);
+      if (!coords || !isValidCoordinate(Number(coords.latitude), Number(coords.longitude))) {
+        throw new Error(`Unable to resolve valid coordinates for selected hotel "${selectedHotel.name}".`);
+      }
+      lat = Number(coords.latitude);
+      lon = Number(coords.longitude);
+    }
+
+    return {
+      selectedHotel: {
+        ...selectedHotel,
+        latitude: lat,
+        longitude: lon,
+        geoCode: { latitude: lat, longitude: lon }
+      },
+      hotelCoordinates: { latitude: lat, longitude: lon },
+      stage: "HOTEL_SELECTED"
+    };
+  }
+
+  // ── Node 10: Create Isolated Temporary Graph Copy (per planningSessionId) ──
+  async function createTemporaryGraphNode(state) {
+    const planningSessionId = state.planningSessionId || `session_${state.threadId || crypto.randomUUID()}`;
+    const errors = [];
+    let tempGraphCreated = false;
+
+    try {
+      const res = await createTemporaryHotelGraphInNeo4j(
+        {
+          planningSessionId,
+          city: state.selectedCity,
+          destinations: state.destinations || [],
+          destinationEdges: state.destinationEdges || [],
+          hotel: {
+            ...state.selectedHotel,
+            latitude: state.hotelCoordinates.latitude,
+            longitude: state.hotelCoordinates.longitude
+          },
+          hotelEdges: []
+        },
+        { sessionFactory }
+      );
+      tempGraphCreated = Boolean(res?.created);
+      if (!res?.neo4jAvailable) {
+        errors.push("Neo4j unavailable during temporary graph creation — continuing with in-memory OSRM matrices.");
+      }
+    } catch (err) {
+      errors.push(`Temporary Neo4j graph creation warning: ${err.message}`);
+    }
+
+    return {
+      planningSessionId,
+      tempGraphCreated,
+      errors,
+      stage: "CREATING_TEMP_GRAPH"
+    };
+  }
+
+  // ── Node 11: Complete Temporary Graph with Hotel <-> Destination OSRM ──────
+  async function completeTemporaryGraphOsrmNode(state) {
+    const planningSessionId = state.planningSessionId;
+    try {
+      const hotel = state.selectedHotel;
+      const hotelPoint = {
+        name: hotel.name,
+        latitude: state.hotelCoordinates.latitude,
+        longitude: state.hotelCoordinates.longitude
+      };
+      const dests = state.destinations || [];
+      const allPoints = [hotelPoint, ...dests];
+
+      const matrix = await matrixCalculator(allPoints);
+
+      const hotelEdges = [];
+      for (let i = 0; i < dests.length; i++) {
+        const outDist = matrix.distances?.[0]?.[i + 1];
+        const outDur = matrix.durations?.[0]?.[i + 1];
+        const inDist = matrix.distances?.[i + 1]?.[0];
+        const inDur = matrix.durations?.[i + 1]?.[0];
+
+        if (
+          outDist === null ||
+          outDist === undefined ||
+          !Number.isFinite(Number(outDist)) ||
+          outDur === null ||
+          outDur === undefined ||
+          !Number.isFinite(Number(outDur)) ||
+          inDist === null ||
+          inDist === undefined ||
+          !Number.isFinite(Number(inDist)) ||
+          inDur === null ||
+          inDur === undefined ||
+          !Number.isFinite(Number(inDur))
+        ) {
+          throw new Error(`OSRM found no drivable road route between "${hotel.name}" and "${dests[i].name}".`);
+        }
+
+        hotelEdges.push({
+          destinationId: dests[i].id,
+          outboundDistanceMeters: Math.round(Number(outDist)),
+          outboundDurationSeconds: Math.round(Number(outDur)),
+          inboundDistanceMeters: Math.round(Number(inDist)),
+          inboundDurationSeconds: Math.round(Number(inDur)),
+          calculatedAt: matrix.calculatedAt,
+          provider: matrix.provider || "OSRM"
+        });
+      }
+
+      const errors = [];
+      try {
+        await createTemporaryHotelGraphInNeo4j(
+          {
+            planningSessionId,
+            city: state.selectedCity,
+            destinations: dests,
+            destinationEdges: state.destinationEdges || [],
+            hotel: {
+              ...hotel,
+              latitude: state.hotelCoordinates.latitude,
+              longitude: state.hotelCoordinates.longitude
+            },
+            hotelEdges
+          },
+          { sessionFactory }
+        );
+      } catch (err) {
+        errors.push(`Temporary Neo4j graph OSRM edge update warning: ${err.message}`);
+      }
+
+      return {
+        completedGraph: true,
+        distanceMatrix: matrix.distances,
+        durationMatrix: matrix.durations,
+        errors,
+        stage: "CALCULATING_OSRM_ROUTES"
+      };
+    } catch (err) {
+      await safeCleanupTempGraph(planningSessionId);
+      throw err;
+    }
+  }
+
+  // ── Node 12: Exact Bitmask TSP Optimization on Temporary Graph ─────────────
+  async function optimizeDestinationOrderNode(state) {
+    try {
+      let distanceMatrix = state.distanceMatrix;
+      let durationMatrix = state.durationMatrix;
+
+      // Read matrices from the isolated temporary Neo4j graph when available
+      try {
+        const neo4jMatrices = await readTemporaryGraphMatricesFromNeo4j(
+          {
+            planningSessionId: state.planningSessionId,
+            destinations: state.destinations || []
+          },
+          { sessionFactory }
+        );
+        if (neo4jMatrices?.distances && neo4jMatrices?.durations) {
+          distanceMatrix = neo4jMatrices.distances;
+          durationMatrix = neo4jMatrices.durations;
+        }
+      } catch (readErr) {
+        console.warn("[DestinationPlanningGraph] Using session OSRM matrices directly:", readErr.message);
+      }
+
+      const tspResult = solveExactBitmaskTsp({
+        hotel: {
+          name: state.selectedHotel.name,
+          latitude: state.hotelCoordinates.latitude,
+          longitude: state.hotelCoordinates.longitude
+        },
+        destinations: state.destinations || [],
+        distanceMatrix,
+        durationMatrix,
+        objective: "distance"
+      });
+
+      return {
+        optimizedRoute: tspResult,
+        totalDistance: tspResult.totalDistanceMeters,
+        totalDuration: tspResult.totalDurationSeconds,
+        stage: "OPTIMIZING_ITINERARY"
+      };
+    } catch (err) {
+      await safeCleanupTempGraph(state.planningSessionId);
+      throw err;
+    }
+  }
+
+  // ── Node 13: Format Itinerary + Stream Real LLM Summary ────────────────────
+  async function returnItineraryNode(state, runnableConfig) {
+    try {
+      const tsp = state.optimizedRoute || {};
+      const ordered = tsp.orderedDestinations || [];
+      const legs = tsp.legs || [];
+
+      const dayStops = ordered.map((dest, idx) => {
+        const outboundLeg = legs[idx];
+        const toNextLeg = legs[idx + 1];
+        return {
+          visitOrder: dest.visitOrder,
+          id: dest.id,
+          name: dest.name,
+          title: dest.name,
+          description: dest.description,
+          category: dest.category,
+          kind: dest.category?.toLowerCase() || "sight",
+          rating: dest.rating,
+          latitude: dest.latitude,
+          longitude: dest.longitude,
+          lat: dest.latitude,
+          lng: dest.longitude,
+          arrivalFrom: outboundLeg?.from,
+          travelFromPrevious: outboundLeg
+            ? {
+                mode: "Drive",
+                distanceMeters: outboundLeg.distanceMeters,
+                distanceKm: outboundLeg.distanceKm,
+                durationSeconds: outboundLeg.durationSeconds,
+                minutes: outboundLeg.durationMins
+              }
+            : null,
+          travelToNext: toNextLeg
+            ? {
+                mode: "Drive",
+                km: toNextLeg.distanceKm,
+                minutes: toNextLeg.durationMins
+              }
+            : null
+        };
+      });
+
+      const formattedRoute = {
+        ...tsp,
+        planningSessionId: state.planningSessionId,
+        city: state.selectedCity,
+        theme: state.travelPreferences?.travelTheme || "Heritage and Forts",
+        startAndEndHotel: {
+          name: state.selectedHotel.name,
+          latitude: state.hotelCoordinates.latitude,
+          longitude: state.hotelCoordinates.longitude,
+          pricePerNightInr: state.selectedHotel.pricePerNightInr || state.selectedHotel.pricePerNight
+        },
+        days: [
+          {
+            day: 1,
+            dayNumber: 1,
+            date: state.departureDate || "Day 1",
+            title: `${state.selectedCity}: ${state.travelPreferences?.travelTheme || "Optimized Loop"}`,
+            summary: `Exact Bitmask TSP loop starting & ending at ${state.selectedHotel.name} (${tsp.totalDistanceKm} km · ${tsp.totalDurationMins} mins driving)`,
+            stops: dayStops
+          }
+        ]
+      };
+
+      const fallbackSummary = `Your optimized ${state.selectedCity} itinerary starts and ends at ${state.selectedHotel.name}, visiting ${ordered.map((d) => d.name).join(" → ")} across ${tsp.totalDistanceKm} km (${tsp.totalDurationMins} mins total driving).`;
+
+      const systemPrompt =
+        "You are Yatra AI. Write a concise, helpful 3-4 sentence summary of this finalized hotel-to-hotel TSP itinerary using ONLY the exact hotel name, ordered stop names, distance (km), and driving duration provided. Do not invent prices or extra places.";
+      const userPrompt = JSON.stringify({
+        city: state.selectedCity,
+        hotel: state.selectedHotel.name,
+        orderedStops: ordered.map((d) => d.name),
+        totalDistanceKm: tsp.totalDistanceKm,
+        totalDurationMins: tsp.totalDurationMins,
+        legs: legs.map((l) => `${l.from} -> ${l.to} (${l.distanceKm} km, ${l.durationMins} mins)`)
+      });
+
+      const summary = await streamLlmNarrative(
+        llmFactory,
+        systemPrompt,
+        userPrompt,
+        fallbackSummary,
+        runnableConfig
+      );
+
+      return {
+        optimizedRoute: formattedRoute,
+        assistantSummary: summary,
+        stage: "ITINERARY_GENERATED"
+      };
+    } catch (err) {
+      await safeCleanupTempGraph(state.planningSessionId);
+      throw err;
+    }
+  }
+
+  // ── Node 14: Delete Session Temporary Graph (Permanent Graph Untouched) ────
+  async function deleteTemporaryGraphNode(state) {
+    const errors = [];
+    let cleaned = false;
+
+    try {
+      const res = await deleteTemporaryHotelGraphInNeo4j(state.planningSessionId, { sessionFactory });
+      cleaned = Boolean(res?.deleted || res?.neo4jAvailable === false);
+      if (res?.neo4jAvailable === false) {
+        cleaned = true;
+      }
+    } catch (err) {
+      errors.push(`Temporary graph cleanup failed: ${err.message}`);
+    }
+
+    return {
+      tempGraphCleanedUp: cleaned,
+      errors,
+      stage: "COMPLETED"
+    };
+  }
+
+  // ── Conditional Edge After City Graph Check ────────────────────────────────
+  function routeAfterGraphCheck(state) {
+    return state.existingGraph ? "hotel_search" : "fetch_top_destinations";
+  }
+
+  const workflow = new StateGraph(DestinationPlanningState)
+    .addNode("flight_search", flightSearchNode)
+    .addNode("train_search", trainSearchNode)
+    .addNode("summarize_transport", summarizeTransportNode)
+    .addNode("transport_selection_interrupt", transportSelectionInterruptNode)
+    .addNode("check_existing_city_graph", checkExistingCityGraphNode)
+    .addNode("fetch_top_destinations", fetchTopDestinationsNode)
+    .addNode("build_initial_city_graph", buildInitialCityGraphNode)
+    .addNode("hotel_search", hotelSearchNode)
+    .addNode("summarize_hotels", summarizeHotelsNode)
+    .addNode("hotel_selection_interrupt", hotelSelectionInterruptNode)
+    .addNode("create_temporary_graph", createTemporaryGraphNode)
+    .addNode("complete_temporary_graph_osrm", completeTemporaryGraphOsrmNode)
+    .addNode("optimize_destination_order", optimizeDestinationOrderNode)
+    .addNode("return_itinerary", returnItineraryNode)
+    .addNode("delete_temporary_graph", deleteTemporaryGraphNode)
+
+    // Unconditional parallel fan-out from START (never conditional!)
+    .addEdge(START, "flight_search")
+    .addEdge(START, "train_search")
+    // Fan-in to transport summary & HITL interrupt #1
+    .addEdge("flight_search", "summarize_transport")
+    .addEdge("train_search", "summarize_transport")
+    .addEdge("summarize_transport", "transport_selection_interrupt")
+    .addEdge("transport_selection_interrupt", "check_existing_city_graph")
+
+    // Conditional edge ONLY decides permanent destination graph reuse vs discovery+build
+    .addConditionalEdges("check_existing_city_graph", routeAfterGraphCheck, {
+      hotel_search: "hotel_search",
+      fetch_top_destinations: "fetch_top_destinations"
+    })
+    .addEdge("fetch_top_destinations", "build_initial_city_graph")
+    .addEdge("build_initial_city_graph", "hotel_search")
+
+    // Always-fresh hotel search -> summary -> HITL interrupt #2
+    .addEdge("hotel_search", "summarize_hotels")
+    .addEdge("summarize_hotels", "hotel_selection_interrupt")
+
+    // Isolated temporary graph -> OSRM -> TSP -> stream itinerary -> delete temp graph -> END
+    .addEdge("hotel_selection_interrupt", "create_temporary_graph")
+    .addEdge("create_temporary_graph", "complete_temporary_graph_osrm")
+    .addEdge("complete_temporary_graph_osrm", "optimize_destination_order")
+    .addEdge("optimize_destination_order", "return_itinerary")
+    .addEdge("return_itinerary", "delete_temporary_graph")
+    .addEdge("delete_temporary_graph", END);
+
+  return workflow.compile({ checkpointer });
+}
+
+let singletonDestinationApp = null;
+const sharedDestinationCheckpointer = new MemorySaver();
+
+export function getDestinationPlanningApp() {
+  if (!singletonDestinationApp) {
+    singletonDestinationApp = buildDestinationPlanningGraph({
+      checkpointer: sharedDestinationCheckpointer
+    });
+  }
+  return singletonDestinationApp;
+}

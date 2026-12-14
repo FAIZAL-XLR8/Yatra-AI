@@ -1,5 +1,6 @@
 import axios from "axios";
 import { config } from "../config/env.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 /**
  * Geocodes a landmark within a destination city using OpenStreetMap Nominatim.
@@ -32,7 +33,15 @@ export async function geocodeLandmark(landmark, city = "") {
 /**
  * Fetches live hotels, real photos, and real-time INR room rates using LiteAPI v3.0.
  */
-export async function searchLiteApiHotels({ destination, landmark = null, radiusKm = 6, max = 10 }) {
+export async function searchLiteApiHotels({
+  destination,
+  landmark = null,
+  radiusKm = 6,
+  checkin = null,
+  checkout = null,
+  passengers = 2,
+  max = 10
+}) {
   const { liteApiKey } = config;
   if (!liteApiKey) {
     throw new Error(
@@ -46,36 +55,76 @@ export async function searchLiteApiHotels({ destination, landmark = null, radius
     "Content-Type": "application/json"
   };
 
-  let params = { countryCode: "IN", cityName: destination, limit: Math.min(20, max * 2) };
+  const STATE_TO_CITY = {
+    kerala: "Kochi",
+    kashmir: "Srinagar",
+    ladakh: "Leh",
+    andaman: "Port Blair",
+    sikkim: "Gangtok",
+    rajasthan: "Jaipur"
+  };
+  const canonicalCity = normalizeCityName(destination);
+  const resolvedCity = STATE_TO_CITY[canonicalCity.toLowerCase()] || canonicalCity;
+
+  let params = { countryCode: "IN", cityName: resolvedCity, limit: 50 };
   if (landmark) {
-    const coords = await geocodeLandmark(landmark, destination);
+    const coords = await geocodeLandmark(landmark, resolvedCity);
     if (coords) {
       params = {
         latitude: coords.latitude,
         longitude: coords.longitude,
         radius: Math.max(1000, (Number(radiusKm) || 6) * 1000),
-        limit: Math.min(20, max * 2)
+        limit: 50
       };
     }
   }
 
-  // 1. Fetch hotel metadata (names, photos, coordinates, star ratings)
-  const metaRes = await axios.get("https://api.liteapi.travel/v3.0/data/hotels", {
-    headers,
-    params,
-    timeout: 12000
-  });
+  // 1. Fetch hotel metadata (if cityName is used without landmark, prefer geo-radius when cityName yields few hotels)
+  let rawHotels = [];
+  if (!landmark) {
+    const cityCoords = await geocodeLandmark(resolvedCity, "India");
+    if (cityCoords) {
+      const geoRes = await axios.get("https://api.liteapi.travel/v3.0/data/hotels", {
+        headers,
+        params: {
+          latitude: cityCoords.latitude,
+          longitude: cityCoords.longitude,
+          radius: 20000,
+          limit: 50
+        },
+        timeout: 12000
+      });
+      rawHotels = geoRes.data?.data || [];
+    }
+  }
 
-  const rawHotels = metaRes.data?.data || [];
+  if (rawHotels.length === 0) {
+    const metaRes = await axios.get("https://api.liteapi.travel/v3.0/data/hotels", {
+      headers,
+      params,
+      timeout: 12000
+    });
+    rawHotels = metaRes.data?.data || [];
+  }
+
   if (rawHotels.length === 0) {
     throw new Error(`No hotels found on LiteAPI for "${destination}".`);
   }
 
-  const candidateIds = rawHotels.slice(0, 15).map((h) => h.id).filter(Boolean);
+  const candidateIds = rawHotels.slice(0, 50).map((h) => h.id).filter(Boolean);
 
-  // 2. Fetch live INR room rates for those hotel IDs
-  const checkinDate = new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0];
-  const checkoutDate = new Date(Date.now() + 8 * 86400000).toISOString().split("T")[0];
+  // 2. Fetch live INR room rates for those hotel IDs (always fresh, never cached in Neo4j)
+  const defaultCheckin = new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0];
+  const checkinDate =
+    checkin && /^\d{4}-\d{2}-\d{2}$/.test(String(checkin)) && new Date(checkin) > new Date()
+      ? String(checkin)
+      : defaultCheckin;
+  const checkinMs = new Date(`${checkinDate}T00:00:00Z`).getTime();
+  const defaultCheckout = new Date(checkinMs + 86400000).toISOString().split("T")[0];
+  const checkoutDate =
+    checkout && /^\d{4}-\d{2}-\d{2}$/.test(String(checkout)) && new Date(checkout) > new Date(checkinDate)
+      ? String(checkout)
+      : defaultCheckout;
 
   const ratesRes = await axios.post(
     "https://api.liteapi.travel/v3.0/hotels/rates",
@@ -85,7 +134,7 @@ export async function searchLiteApiHotels({ destination, landmark = null, radius
       checkout: checkoutDate,
       currency: "INR",
       guestNationality: "IN",
-      occupancies: [{ adults: 2, children: [] }],
+      occupancies: [{ adults: Math.max(1, Number(passengers) || 2), children: [] }],
       roomMapping: true
     },
     { headers, timeout: 15000 }
@@ -145,15 +194,27 @@ export async function searchLiteApiHotels({ destination, landmark = null, radius
  * Unified Hotel Discovery entry point (Node 3A).
  * Strictly uses LiteAPI v3.0 for live hotel names, INR prices, and real photos.
  */
-export async function searchHotels({ destination, landmark = null, radiusKm = 6, max = 20 }) {
-  if (!destination) {
+export async function searchHotels({
+  destination,
+  landmark = null,
+  radiusKm = 6,
+  checkin = null,
+  checkout = null,
+  passengers = 2,
+  max = 20
+}) {
+  const canonicalDestination = normalizeCityName(destination);
+  if (!canonicalDestination) {
     throw new Error("destination is required for hotel search.");
   }
 
   return await searchLiteApiHotels({
-    destination,
+    destination: canonicalDestination,
     landmark: landmark && typeof landmark === "string" ? landmark.trim() : null,
     radiusKm,
+    checkin,
+    checkout,
+    passengers,
     max
   });
 }

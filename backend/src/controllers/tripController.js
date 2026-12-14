@@ -1,4 +1,5 @@
 import Trip from "../models/Trip.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 // @desc    Validate trip request & initialize trip session
 // @route   POST /api/trips
@@ -15,14 +16,17 @@ export async function createTripRequest(req, res) {
       preferences = {}
     } = req.body;
 
+    const normalizedOrigin = normalizeCityName(origin);
+    const normalizedDestination = normalizeCityName(destination);
+
     // 1. Validate required fields
-    if (!origin || !destination || !departureDate) {
+    if (!normalizedOrigin || !normalizedDestination || !departureDate) {
       return res.status(400).json({
         message: "Origin, destination, and departureDate are required."
       });
     }
 
-    if (origin.trim().toLowerCase() === destination.trim().toLowerCase()) {
+    if (normalizedOrigin.toLowerCase() === normalizedDestination.toLowerCase()) {
       return res.status(400).json({
         message: "Origin and destination cannot be the same city."
       });
@@ -38,15 +42,16 @@ export async function createTripRequest(req, res) {
     const trip = await Trip.create({
       userId: req.user._id,
       tripSpec: {
-        origin: origin.trim(),
-        destination: destination.trim(),
+        origin: normalizedOrigin,
+        destination: normalizedDestination,
         departureDate,
         returnDate: returnDate || null,
         passengers: Number(passengers),
         budgetInr: budgetInr ? Number(budgetInr) : null,
         preferences: {
           budgetTier: preferences.budgetTier || "mid-range",
-          travelStyle: preferences.travelStyle || "solo",
+          travelStyle: preferences.travelStyle || "Heritage & Forts",
+          travelTheme: preferences.travelTheme || preferences.travelStyle || "Heritage & Forts",
           dietary: preferences.dietary || "Any"
         }
       },
@@ -107,7 +112,7 @@ export async function searchTripTransport(req, res) {
 
     // Concurrent Fan-Out / Fan-In
     const { searchTransport } = await import("../services/transportService.js");
-    const { flightResults, trainResults } = await searchTransport({
+    const { flightResults, trainResults, flightError, trainError } = await searchTransport({
       origin,
       destination,
       departureDate,
@@ -125,7 +130,9 @@ export async function searchTripTransport(req, res) {
       tripId: trip._id,
       workflowStatus: trip.workflowStatus,
       flightResults: trip.flightResults,
-      trainResults: trip.trainResults
+      trainResults: trip.trainResults,
+      flightError,
+      trainError
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
