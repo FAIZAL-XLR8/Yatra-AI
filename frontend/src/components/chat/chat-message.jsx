@@ -4,6 +4,7 @@ import {
   HotelResults,
   DestinationGraphCard,
   ChatInvoiceCard,
+  BookingReceiptCard,
   ItineraryPreview,
   WeatherCard,
   PlacePhotosCard,
@@ -145,6 +146,10 @@ export function ChatMessage({ message, onSelectTransport, onSelectHotel, onPay, 
                 isPaying={isPaying}
               />
             )
+          }
+
+          if (tr.type === 'booking_receipt') {
+            return <BookingReceiptCard key={idx} receipt={tr.receipt || tr.data} />
           }
 
           if (tr.type === 'itinerary' || tr.tool === 'optimize_itinerary') {

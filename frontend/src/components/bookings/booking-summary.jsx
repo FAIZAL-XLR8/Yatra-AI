@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, CreditCard, Landmark, Loader2, Minus, Plane, Plus, ShieldCheck, Smartphone } from 'lucide-react'
+import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Minus, Plane, Plus, ShieldCheck, Smartphone } from 'lucide-react'
 import { AirlineLogo } from '@/components/travel/flight-card'
 import { useTrip } from '@/context/TripContext'
-import { buttonVariants } from '@/components/ui/button'
+import { useAuth } from '@/context/AuthContext'
+import { buttonVariants, Button } from '@/components/ui/button'
+import { downloadTripBillPdf } from '@/lib/generateTripPdf'
 import { inr } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
@@ -46,7 +48,9 @@ function Stepper({ label, value, onChange, min, max }) {
 }
 
 export function BookingSummary() {
+  const { user } = useAuth()
   const {
+    tripId,
     currentTrip,
     flight,
     hotel,
@@ -62,11 +66,12 @@ export function BookingSummary() {
   const [method, setMethod] = useState('upi')
   const [bookingConfirmed, setBookingConfirmed] = useState(false)
   const [confirmedBookingId, setConfirmedBookingId] = useState('')
+  const [confirmedReceipt, setConfirmedReceipt] = useState(null)
   const [isPaying, setIsPaying] = useState(false)
   const [payError, setPayError] = useState(null)
 
-  const flightTotal = (flight?.price || 12450) * travellers
-  const hotelTotal = (hotel?.pricePerNight || 8200) * nights
+  const flightTotal = (flight?.price || currentTrip?.selectedTransport?.priceInr || 12450) * travellers
+  const hotelTotal = (hotel?.pricePerNight || currentTrip?.selectedHotel?.pricePerNightInr || 8200) * nights
   const taxes = Math.round((flightTotal + hotelTotal) * 0.12)
   const total = flightTotal + hotelTotal + taxes
 
@@ -83,13 +88,44 @@ export function BookingSummary() {
         totalAmount: total,
       })
 
-      if (result && result.bookingId) {
-        setConfirmedBookingId(result.bookingId)
+      if (result && (result.bookingId || result.razorpayPaymentId || result.success)) {
+        const bId = result.bookingId || result.razorpayPaymentId || `YTR-${Date.now()}`
+        const trip = result.updatedTrip || currentTrip
+        const tCost = Number(result.invoice?.transport?.priceInr ?? trip?.selectedTransport?.priceInr ?? flightTotal)
+        const hCost = Number(result.invoice?.hotel?.totalPriceInr ?? trip?.selectedHotel?.totalPriceInr ?? hotelTotal)
+        const gst = Math.round((tCost + hCost) * 0.12)
+        const receiptPayload = {
+          bookingId: bId,
+          razorpayOrderId: result.razorpayOrderId || trip?.razorpayOrderId,
+          razorpayPaymentId: result.razorpayPaymentId || bId,
+          tripId: trip?._id || tripId,
+          passengerName: user?.name,
+          passengerEmail: user?.email,
+          origin: trip?.tripSpec?.origin || flight?.from,
+          destination: trip?.tripSpec?.destination || hotel?.city || flight?.to,
+          departureDate: trip?.tripSpec?.departureDate,
+          travellers: trip?.tripSpec?.passengers || travellers,
+          nights: trip?.selectedHotel?.nights || nights,
+          transport: trip?.selectedTransport || flight,
+          hotel: trip?.selectedHotel || hotel,
+          itinerary: trip?.itinerary,
+          transportTotal: tCost,
+          hotelTotal: hCost,
+          taxes: gst,
+          grandTotal: tCost + hCost + gst,
+        }
+        setConfirmedBookingId(bId)
+        setConfirmedReceipt(receiptPayload)
         setBookingConfirmed(true)
+        try {
+          downloadTripBillPdf(receiptPayload)
+        } catch (pdfErr) {
+          console.warn('Auto PDF download skipped:', pdfErr.message)
+        }
       }
     } catch (err) {
       console.error('Payment checkout failed:', err)
-      setPayError(err.response?.data?.error || err.message || 'Payment initiation failed. Please check credentials or retry.')
+      setPayError(err.response?.data?.message || err.message || 'Payment initiation failed. Please check credentials or retry.')
     } finally {
       setIsPaying(false)
     }
@@ -102,17 +138,27 @@ export function BookingSummary() {
           <CheckCircle2 className="size-8" aria-hidden="true" />
         </span>
         <h1 className="mt-6 font-serif text-4xl">
-          You&apos;re going to {currentTrip?.destination || hotel?.city || 'Jaipur'}!
+          You&apos;re going to {currentTrip?.tripSpec?.destination || currentTrip?.destination || hotel?.city || 'Jaipur'}!
         </h1>
         <p className="mt-2 text-muted-foreground">
-          Booking <span className="font-mono font-medium text-foreground">{confirmedBookingId}</span> is confirmed via Razorpay. We&apos;ve sent
-          tickets and hotel vouchers to your registered email.
+          Booking <span className="font-mono font-medium text-foreground">{confirmedBookingId}</span> is confirmed via Razorpay. Your PDF bill &amp; boarding pass has been generated.
         </p>
         <p className="mt-4 text-sm">
-          Paid <span className="font-semibold">{inr(total)}</span> via Razorpay Secure Gateway
+          Paid <span className="font-semibold">{inr(confirmedReceipt?.grandTotal ?? total)}</span> via Razorpay Secure Gateway
         </p>
-        <div className="mt-8 flex gap-3">
-          <Link to="/itinerary" className={buttonVariants({ size: 'lg', className: 'rounded-full px-5' })}>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          {confirmedReceipt && (
+            <Button
+              type="button"
+              size="lg"
+              onClick={() => downloadTripBillPdf(confirmedReceipt)}
+              className="rounded-full px-5 cursor-pointer"
+            >
+              <Download className="size-4 mr-2" />
+              Download Bill &amp; Pass (PDF)
+            </Button>
+          )}
+          <Link to="/itinerary" className={buttonVariants({ size: 'lg', variant: 'outline', className: 'rounded-full px-5' })}>
             View itinerary
           </Link>
           <Link to="/trips" className={buttonVariants({ size: 'lg', variant: 'outline', className: 'rounded-full px-5' })}>

@@ -16,6 +16,7 @@ import { useTrip } from '@/context/TripContext'
 import { useAuth } from '@/context/AuthContext'
 import { suggestedPrompts } from '@/lib/data'
 import { normalizeCityName } from '@/lib/cityNormalizer'
+import { downloadTripBillPdf } from '@/lib/generateTripPdf'
 import { ChatInput } from './chat-input'
 import { ChatMessage, TypingIndicator } from './chat-message'
 import { TripIntakeForm } from './trip-intake-form'
@@ -115,6 +116,8 @@ export function ChatView({ initialPrompt = '' }) {
   const activeStreamMsgIdRef = useRef(null)
   const activeSpecRef = useRef(activeSpec)
   const selectedTransportRef = useRef(selectedTransportItem)
+  const selectedHotelRef = useRef(null)
+  const latestItineraryRef = useRef(null)
   const tripIdRef = useRef(tripId)
   const planThreadIdRef = useRef(planThreadId)
 
@@ -342,6 +345,8 @@ export function ChatView({ initialPrompt = '' }) {
       const tsp = data.itinerary || {}
       const hotel = data.selectedHotel || {}
       const transport = data.selectedTransport || selectedTransportRef.current || {}
+      selectedHotelRef.current = hotel
+      latestItineraryRef.current = tsp
       const spec = activeSpecRef.current || {}
       const priceNight = Number(hotel.pricePerNightInr || hotel.pricePerNight || 0)
       const nights = Number(spec.durationDays || 3)
@@ -709,6 +714,7 @@ export function ChatView({ initialPrompt = '' }) {
   // HITL Gate #2: Resume paused LangGraph checkpoint with selected hotel -> Temp Graph -> OSRM -> TSP -> Cleanup
   const handleSelectHotel = async (hotelItem) => {
     if (busy) return
+    selectedHotelRef.current = hotelItem
     try {
       await selectHotel(hotelItem)
     } catch (err) {
@@ -756,6 +762,7 @@ export function ChatView({ initialPrompt = '' }) {
         if (tripId) await fetchTrip?.(tripId)
         setAwaitingInterrupt(null)
         const tsp = resumeRes.itinerary || {}
+        latestItineraryRef.current = tsp
         const transportCost = Number(selectedTransportItem?.priceInr || selectedTransportItem?.price || 0)
 
         setMessages((prev) => [
@@ -824,39 +831,80 @@ export function ChatView({ initialPrompt = '' }) {
       await payWithRazorpay(
         async (verifyRes) => {
           setIsPaying(false)
+          const trip = verifyRes?.updatedTrip || currentTrip
+          const spec = activeSpecRef.current || trip?.tripSpec || {}
+          const transport = trip?.selectedTransport || selectedTransportRef.current || {}
+          const hotel = trip?.selectedHotel || selectedHotelRef.current || {}
+          let finalItinerary = trip?.itinerary || latestItineraryRef.current || null
+
           const hasExistingItinerary = Boolean(
-            planThreadId || currentTrip?.itinerary?.days?.length > 0
+            planThreadId || finalItinerary?.days?.length > 0
           )
+
+          if (!hasExistingItinerary) {
+            const optRes = await optimizeItinerary()
+            finalItinerary = optRes?.itinerary || optRes || finalItinerary
+          }
+
+          const nights = Number(spec.durationDays || hotel.nights || 3)
+          const travellers = Number(spec.passengers || 2)
+          const transportCost = Number(
+            verifyRes?.invoice?.transport?.priceInr ?? transport.priceInr ?? transport.price ?? 0
+          )
+          const hotelPerNight = Number(hotel.pricePerNightInr ?? hotel.pricePerNight ?? 0)
+          const hotelCost = Number(
+            verifyRes?.invoice?.hotel?.totalPriceInr ?? hotel.totalPriceInr ?? hotelPerNight * nights
+          )
+          const taxes = Math.round((transportCost + hotelCost) * 0.12)
+
+          const receiptPayload = {
+            bookingId: verifyRes?.bookingId || verifyRes?.razorpayPaymentId || `YTR-${Date.now()}`,
+            razorpayOrderId: verifyRes?.razorpayOrderId || trip?.razorpayOrderId,
+            razorpayPaymentId: verifyRes?.razorpayPaymentId || verifyRes?.bookingId,
+            tripId: trip?._id || tripIdRef.current,
+            passengerName: user?.name,
+            passengerEmail: user?.email,
+            origin: spec.origin || transport.from || transport.origin,
+            destination: spec.destination || hotel.city || transport.to || 'Destination',
+            departureDate: spec.departureDate,
+            travellers,
+            nights,
+            transport,
+            hotel,
+            itinerary: finalItinerary,
+            transportTotal: transportCost,
+            hotelTotal: hotelCost,
+            taxes,
+            grandTotal: transportCost + hotelCost + taxes,
+          }
+
+          try {
+            downloadTripBillPdf(receiptPayload)
+          } catch (pdfErr) {
+            console.warn('Auto PDF download skipped:', pdfErr.message)
+          }
+
           setMessages((prev) => [
             ...prev,
             {
               id: `ast-${Date.now()}`,
               role: 'assistant',
-              content: hasExistingItinerary
-                ? `Payment confirmed! Booking **${verifyRes?.bookingId || 'YTR-CONFIRMED'}** is verified via Razorpay and your optimized itinerary is ready.`
-                : `Payment confirmed! Booking **${verifyRes?.bookingId || 'YTR-CONFIRMED'}** is locked. Optimizing your daily itinerary…`,
+              content: `Payment confirmed! Booking **${receiptPayload.bookingId}** is verified via Razorpay, and your PDF bill & boarding pass has been downloaded.`,
+              toolResults: [
+                { type: 'booking_receipt', receipt: receiptPayload },
+                ...(!hasExistingItinerary && finalItinerary?.days
+                  ? [
+                      {
+                        type: 'itinerary',
+                        days: finalItinerary.days || [],
+                        destination: receiptPayload.destination,
+                        estimatedBudget: finalItinerary.estimatedBudget || 0,
+                      },
+                    ]
+                  : []),
+              ],
             },
           ])
-
-          if (!hasExistingItinerary) {
-            const optRes = await optimizeItinerary()
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `ast-${Date.now() + 1}`,
-                role: 'assistant',
-                content: `Here is your zero-backtracking daily itinerary:`,
-                toolResults: [
-                  {
-                    type: 'itinerary',
-                    days: optRes?.itinerary?.days || [],
-                    destination: activeSpec?.destination || currentTrip?.tripSpec?.destination || 'Destination',
-                    estimatedBudget: optRes?.itinerary?.estimatedBudget || 0,
-                  },
-                ],
-              },
-            ])
-          }
         },
         (pErr) => {
           setIsPaying(false)

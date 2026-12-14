@@ -217,10 +217,14 @@ export function TripProvider({ children }) {
                   razorpay_payment_id: response.razorpay_payment_id,
                   razorpay_signature: response.razorpay_signature,
                 })
-                await fetchTrip(tripId)
+                const updatedTrip = await fetchTrip(tripId)
                 const finalRes = {
                   ...verifyRes,
                   bookingId: verifyRes?.razorpayPaymentId || response.razorpay_payment_id,
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                  invoice: orderData.invoice,
+                  updatedTrip,
                 }
                 onSuccess?.(finalRes)
                 resolve(finalRes)
@@ -257,15 +261,20 @@ export function TripProvider({ children }) {
         })
       } else {
         // Dev/Mock order fallback verification
+        const mockPaymentId = `pay_mock_${Date.now()}`
         const mockVerify = await tripApi.verifyPayment(tripId, {
           razorpay_order_id: orderData.orderId,
-          razorpay_payment_id: `pay_mock_${Date.now()}`,
+          razorpay_payment_id: mockPaymentId,
           razorpay_signature: 'dev_mock_signature',
         })
-        await fetchTrip(tripId)
+        const updatedTrip = await fetchTrip(tripId)
         const finalRes = {
           ...mockVerify,
-          bookingId: mockVerify?.razorpayPaymentId || orderData.orderId,
+          bookingId: mockVerify?.razorpayPaymentId || mockPaymentId,
+          razorpayOrderId: orderData.orderId,
+          razorpayPaymentId: mockPaymentId,
+          invoice: orderData.invoice,
+          updatedTrip,
         }
         onSuccess?.(finalRes)
         return finalRes

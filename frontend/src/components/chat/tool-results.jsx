@@ -8,6 +8,8 @@ import {
   Clock,
   CloudSun,
   CreditCard,
+  Download,
+  FileText,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -21,6 +23,7 @@ import { FlightCard } from '@/components/travel/flight-card'
 import { TrainCard } from '@/components/travel/train-card'
 import { HotelCard } from '@/components/travel/hotel-card'
 import { buttonVariants, Button } from '@/components/ui/button'
+import { downloadTripBillPdf } from '@/lib/generateTripPdf'
 import { inr } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
@@ -248,6 +251,43 @@ export function ChatInvoiceCard({ invoice, onPay, isPaying = false }) {
         <p className="flex items-center justify-center gap-1.5 text-[11px] opacity-60 mt-1">
           <ShieldCheck className="size-3.5" /> 256-bit encrypted · instant confirmation vouchers
         </p>
+      </div>
+    </div>
+  )
+}
+
+// ── Confirmed Booking Receipt & PDF Boarding Pass Card ────────────────────────
+export function BookingReceiptCard({ receipt }) {
+  if (!receipt) return null
+
+  return (
+    <div className="my-3 overflow-hidden rounded-3xl border border-emerald-500/30 bg-emerald-500/5 p-5 shadow-soft animate-in fade-in zoom-in-95 duration-500">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-soft">
+            <FileText className="size-5" />
+          </span>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              Booking Confirmed · Razorpay Verified
+            </p>
+            <h3 className="font-serif text-lg font-semibold text-foreground">
+              Bill, Boarding Pass &amp; Itinerary PDF Ready
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Booking ID: <span className="font-mono font-medium text-foreground">{receipt.bookingId}</span>
+            </p>
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          onClick={() => downloadTripBillPdf(receipt)}
+          className="rounded-full px-5 text-xs font-semibold cursor-pointer shadow-soft"
+        >
+          <Download className="size-4 mr-1.5" />
+          Download PDF Bill &amp; Pass
+        </Button>
       </div>
     </div>
   )
