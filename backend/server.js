@@ -1,3 +1,4 @@
+import http from "http";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
@@ -6,8 +7,10 @@ import { connectDB } from "./src/config/db.js";
 import authRoutes from "./src/routes/authRoutes.js";
 import tripRoutes from "./src/routes/tripRoutes.js";
 import agentRoutes from "./src/routes/agentRoutes.js";
+import { initSocketIO } from "./src/realtime/socketManager.js";
 
 const app = express();
+const httpServer = http.createServer(app);
 
 // Core Middleware
 app.use(cors({
@@ -28,9 +31,12 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+// Initialize Socket.IO real-time streaming server
+initSocketIO(httpServer);
+
 // Connect to Database
 connectDB();
 
-app.listen(config.port, () => {
-  console.log(`[Server] Running in ${config.nodeEnv} mode on port ${config.port}`);
+httpServer.listen(config.port, () => {
+  console.log(`[Server] Running in ${config.nodeEnv} mode on port ${config.port} (HTTP + Socket.IO)`);
 });

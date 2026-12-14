@@ -1,4 +1,5 @@
 import { createRequire } from "module";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 const require = createRequire(import.meta.url);
 const rawAirportData = require("airport-data");
@@ -52,10 +53,22 @@ function buildDatasetIndex() {
     }
   }
 
-  // Ensure 3-letter & common Indian city names map to their primary Indian airport
+  // Ensure 3-letter & common Indian city/state names map to their primary Indian airport
   datasetIndex.set("goa", "GOI");
+  datasetIndex.set("kerala", "COK");
+  datasetIndex.set("kochi", "COK");
+  datasetIndex.set("alleppey", "COK");
+  datasetIndex.set("munnar", "COK");
+  datasetIndex.set("rajasthan", "JAI");
+  datasetIndex.set("kashmir", "SXR");
+  datasetIndex.set("ladakh", "IXL");
   datasetIndex.set("leh", "IXL");
   datasetIndex.set("diu", "DIU");
+  datasetIndex.set("andaman", "IXZ");
+  datasetIndex.set("rishikesh", "DED");
+  datasetIndex.set("uttarakhand", "DED");
+  datasetIndex.set("himachal pradesh", "IXC");
+  datasetIndex.set("sikkim", "IXB");
   datasetIndex.set("new delhi", "DEL");
   datasetIndex.set("delhi", "DEL");
   datasetIndex.set("mumbai", "BOM");
@@ -70,11 +83,11 @@ buildDatasetIndex();
  */
 function normalizeQuery(input) {
   if (!input || typeof input !== "string") return "";
-  let cleaned = input
+  const canonical = normalizeCityName(input);
+  let cleaned = canonical
     .toLowerCase()
-    .replace(/,\s*india$/i, "") // strip trailing ", India"
-    .replace(/[^\w\s]/gi, " ")   // replace punctuation with space
-    .replace(/\s+/g, " ")        // collapse multi-spaces
+    .replace(/[^\w\s]/gi, " ")
+    .replace(/\s+/g, " ")
     .trim();
 
   // Map known aliases (e.g. bengaluru -> bangalore)

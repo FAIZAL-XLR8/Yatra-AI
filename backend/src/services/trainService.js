@@ -1,5 +1,6 @@
 import axios from "axios";
 import { config } from "../config/env.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 /**
  * Common Indian city to primary railway station code mapping.
@@ -42,6 +43,11 @@ const CITY_TO_STATION = {
   kochi: "ERS",
   cochin: "ERS",
   ernakulam: "ERS",
+  kerala: "ERS",
+  munnar: "ERS",
+  alleppey: "ALLP",
+  alappuzha: "ALLP",
+  manali: "CDG",
   thiruvananthapuram: "TVC",
   trivandrum: "TVC",
   coimbatore: "CBE",
@@ -56,28 +62,50 @@ const CITY_TO_STATION = {
   gwalior: "GWL",
   jabalpur: "JBP",
   mathura: "MTJ",
-  ayodhya: "AY"
+  ayodhya: "AY",
+  kanpur: "CNB",
+  prayagraj: "PRYJ",
+  allahabad: "PRYJ",
+  nagpur: "NGP",
+  vadodara: "BRC",
+  baroda: "BRC",
+  mysuru: "MYS",
+  mysore: "MYS",
+  vijayawada: "BZA",
+  tirupati: "TPTY",
+  kota: "KOTA",
+  ajmer: "AII",
+  bikaner: "BKN",
+  nashik: "NK",
+  siliguri: "NJP",
+  darjeeling: "NJP",
+  gangtok: "NJP",
+  shillong: "GHY",
+  cuttack: "CTC",
+  tatanagar: "TATA",
+  jamshedpur: "TATA",
+  dhanbad: "DHN"
 };
 
 /**
  * Normalizes input string to resolve IRCTC railway station code.
  *
- * @param {string} cityOrCode - City name or station code (e.g. "Delhi", "NDLS").
- * @returns {string|null} 2-5 letter uppercase station code or null.
+ * @param {string} cityOrCode - City name or station code (e.g. "Delhi", "NDLS", "Kanpur, Uttar Pradesh").
+ * @returns {string|null} 1-5 letter uppercase station code or null.
  */
 export function resolveStationCode(cityOrCode) {
   if (!cityOrCode || typeof cityOrCode !== "string") return null;
 
   const rawTrimmed = cityOrCode.trim();
 
-  // If already a valid station code (2-5 uppercase letters)
-  if (/^[A-Za-z]{2,5}$/.test(rawTrimmed) && Object.values(CITY_TO_STATION).includes(rawTrimmed.toUpperCase())) {
+  // If already a valid station code in our known mapping
+  if (/^[A-Za-z]{1,5}$/.test(rawTrimmed) && Object.values(CITY_TO_STATION).includes(rawTrimmed.toUpperCase())) {
     return rawTrimmed.toUpperCase();
   }
 
-  const normalized = rawTrimmed
+  const canonicalCity = normalizeCityName(rawTrimmed);
+  const normalized = canonicalCity
     .toLowerCase()
-    .replace(/,\s*india$/i, "")
     .replace(/[^\w\s]/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -110,14 +138,15 @@ const trainCache = new Map();
  * @returns {Promise<Array>} Normalized array of up to 10 trains.
  */
 export async function searchTrains({ origin, destination, departureDate, passengers = 1 }) {
-  const originStation = resolveStationCode(origin);
-  const destStation = resolveStationCode(destination);
+  const normalizedOrigin = normalizeCityName(origin);
+  const normalizedDestination = normalizeCityName(destination);
+  const originStation = resolveStationCode(normalizedOrigin);
+  const destStation = resolveStationCode(normalizedDestination);
 
   if (!originStation || !destStation) {
-    console.log(
-      `[TrainService] Skipping train search: Unable to resolve station code for origin="${origin}" (${originStation || "none"}) or destination="${destination}" (${destStation || "none"}).`
+    throw new Error(
+      `Unable to resolve railway station code for origin="${normalizedOrigin || origin}" (${originStation || "none"}) or destination="${normalizedDestination || destination}" (${destStation || "none"}).`
     );
-    return [];
   }
 
   if (originStation === destStation) {
@@ -133,10 +162,7 @@ export async function searchTrains({ origin, destination, departureDate, passeng
   const { rapidApiKey } = config;
 
   if (!rapidApiKey) {
-    console.warn(
-      "[TrainService] RAPIDAPI_KEY is missing in .env. Live train search will return empty."
-    );
-    return [];
+    throw new Error("Train API unavailable: RAPID_API_KEY is missing in backend/.env.");
   }
 
   try {

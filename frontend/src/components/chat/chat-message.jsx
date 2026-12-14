@@ -2,11 +2,11 @@ import { Sparkles } from 'lucide-react'
 import {
   TransportResults,
   HotelResults,
+  DestinationGraphCard,
   ChatInvoiceCard,
   ItineraryPreview,
   WeatherCard,
   PlacePhotosCard,
-  ToolLoading,
 } from './tool-results'
 
 export function AssistantAvatar() {
@@ -17,7 +17,7 @@ export function AssistantAvatar() {
   )
 }
 
-export function TypingIndicator() {
+export function TypingIndicator({ stageLabel = 'Consulting Yatra Graph Engine…' }) {
   return (
     <div className="flex items-start gap-3" role="status" aria-label="Yatra is thinking">
       <AssistantAvatar />
@@ -29,7 +29,9 @@ export function TypingIndicator() {
             style={{ animation: `typing-dot 1.2s ${i * 0.15}s infinite ease-in-out` }}
           />
         ))}
-        <span className="text-xs text-muted-foreground ml-2 font-medium">Consulting Yatra Graph Engine…</span>
+        <span className="text-xs text-muted-foreground ml-2 font-medium">
+          {stageLabel || 'Consulting Yatra Graph Engine…'}
+        </span>
       </div>
     </div>
   )
@@ -46,38 +48,45 @@ export function ChatMessage({ message, onSelectTransport, onSelectHotel, onPay, 
     )
   }
 
-  // Assistant message
   const toolResults = message.toolResults || []
   const toolErrors = message.toolErrors || []
 
-  // Do not render partial/half transport cards if either flight or train API errored
-  const hasTransportError = toolErrors.some(
-    (e) => e.tool === 'search_flights' || e.tool === 'search_trains'
-  )
+  // Keep successful transport results even if the other branch errored
+  const flightErrored = toolErrors.some((e) => e.tool === 'search_flights')
+  const trainErrored = toolErrors.some((e) => e.tool === 'search_trains')
 
-  const flightResult = !hasTransportError
+  const flightResult = !flightErrored
     ? toolResults.find((t) => t.type === 'flight' || t.tool === 'search_flights')
     : null
-  const trainResult = !hasTransportError
+  const trainResult = !trainErrored
     ? toolResults.find((t) => t.type === 'train' || t.tool === 'search_trains')
     : null
-  const hasTransport = Boolean(flightResult || trainResult)
+  const hasTransport = Boolean(
+    (flightResult?.flights && flightResult.flights.length > 0) ||
+      (trainResult?.trains && trainResult.trains.length > 0)
+  )
 
   return (
     <div className="flex items-start gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300">
       <AssistantAvatar />
       <div className="flex min-w-0 flex-1 flex-col gap-3 pt-1">
-        {/* Assistant Text */}
-        {message.content && (
+        {/* Assistant Text (progressively streamed token-by-token) */}
+        {(message.content || message.streaming) && (
           <div className="rounded-2xl rounded-tl-md bg-card border px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap text-pretty shadow-xs">
             {message.content}
+            {message.streaming && (
+              <span
+                className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary animate-pulse rounded-xs"
+                aria-hidden="true"
+              />
+            )}
           </div>
         )}
 
-        {/* API Error Banner (shown when any backend API tool failed) */}
+        {/* API Error / Warning Banner (never hides valid results from the other branch) */}
         {toolErrors.length > 0 && (
           <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive space-y-1">
-            <p className="font-semibold">Live API Error (Partial results hidden):</p>
+            <p className="font-semibold">API Notice:</p>
             {toolErrors.map((err, i) => (
               <p key={i}>
                 <span className="font-mono font-medium">{err.tool}:</span> {err.message}
@@ -98,11 +107,22 @@ export function ChatMessage({ message, onSelectTransport, onSelectHotel, onPay, 
           />
         )}
 
-        {/* 2. Individual Tool Results (Hotels, Invoices, Itineraries, MCP Weather & Photos) */}
+        {/* 2. Individual Tool Results (Destination Graph, Hotels, Invoices, Itineraries, Weather, Photos) */}
         {toolResults.map((tr, idx) => {
-          // Skip individual flight/train if already rendered in grouped TransportResults
           if (tr.type === 'flight' || tr.tool === 'search_flights' || tr.type === 'train' || tr.tool === 'search_trains') {
             return null
+          }
+
+          if (tr.type === 'destination_graph') {
+            return (
+              <DestinationGraphCard
+                key={idx}
+                city={tr.city}
+                existingGraph={tr.existingGraph}
+                initialGraphCreated={tr.initialGraphCreated}
+                destinations={tr.destinations}
+              />
+            )
           }
 
           if (tr.type === 'hotel' || tr.tool === 'search_hotels') {
@@ -132,9 +152,10 @@ export function ChatMessage({ message, onSelectTransport, onSelectHotel, onPay, 
               <ItineraryPreview
                 key={idx}
                 days={tr.days || tr.data?.days || []}
-                destination={tr.destination || 'Jaipur'}
+                destination={tr.destination || 'Destination'}
                 estimatedBudget={tr.estimatedBudget}
                 image={tr.image}
+                optimizedRoute={tr.optimizedRoute}
               />
             )
           }

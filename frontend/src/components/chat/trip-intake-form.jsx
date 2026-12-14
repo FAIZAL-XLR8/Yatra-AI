@@ -10,6 +10,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { normalizeCityName } from '@/lib/cityNormalizer'
 import { cn } from '@/lib/utils'
 
 const popularOrigins = ['Delhi', 'Mumbai', 'Bengaluru', 'Kolkata', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Pune']
@@ -56,9 +57,14 @@ export function TripIntakeForm({ onSubmit, busy = false }) {
     e.preventDefault()
     if (busy) return
 
+    const cleanOrigin = normalizeCityName(origin)
+    const cleanDestination = normalizeCityName(destination)
+    setOrigin(cleanOrigin)
+    setDestination(cleanDestination)
+
     const tripSpec = {
-      origin: origin.trim(),
-      destination: destination.trim(),
+      origin: cleanOrigin,
+      destination: cleanDestination,
       departureDate,
       durationDays: Number(durationDays),
       passengers: Number(passengers),
@@ -68,9 +74,9 @@ export function TripIntakeForm({ onSubmit, busy = false }) {
       },
     }
 
-    const naturalPrompt = `I want to plan a ${durationDays}-day ${budgetTier} trip from ${origin} to ${destination} on ${departureDate} for ${passengers} traveler${
+    const naturalPrompt = `Plan a ${durationDays}-day ${budgetTier} trip from ${cleanOrigin} to ${cleanDestination} on ${departureDate} for ${passengers} traveler${
       passengers > 1 ? 's' : ''
-    } (${travelStyle}). Step 1: Please search live flights and IRCTC trains for this route and check the current weather.`
+    } (${travelStyle}).`
 
     onSubmit(tripSpec, naturalPrompt)
     setExpanded(false)

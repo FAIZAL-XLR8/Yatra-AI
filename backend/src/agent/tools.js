@@ -5,6 +5,7 @@ import { searchFlights } from "../services/flightService.js";
 import { searchTrains } from "../services/trainService.js";
 import { searchHotels } from "../services/hotelService.js";
 import { buildItinerary } from "../services/itineraryService.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 import Trip from "../models/Trip.js";
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
@@ -36,11 +37,13 @@ const WEATHER_CODE = {
 export const searchFlightsTool = tool(
   async ({ origin, destination, departureDate, passengers = 1 }) => {
     try {
-      const results = await searchFlights({ origin, destination, departureDate, passengers });
+      const cleanOrigin = normalizeCityName(origin);
+      const cleanDest = normalizeCityName(destination);
+      const results = await searchFlights({ origin: cleanOrigin, destination: cleanDest, departureDate, passengers });
       if (!results?.length) {
-        return JSON.stringify({ status: "empty", origin, destination, departureDate, message: `No live flights found from ${origin} to ${destination} on ${departureDate}.` });
+        return JSON.stringify({ status: "empty", origin: cleanOrigin, destination: cleanDest, departureDate, message: `No live flights found from ${cleanOrigin} to ${cleanDest} on ${departureDate}.` });
       }
-      return JSON.stringify({ status: "success", origin, destination, departureDate, count: results.length, flights: results.slice(0, 3) });
+      return JSON.stringify({ status: "success", origin: cleanOrigin, destination: cleanDest, departureDate, count: results.length, flights: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }
@@ -49,8 +52,8 @@ export const searchFlightsTool = tool(
     name: "search_flights",
     description: "Search live commercial flights between two cities for a specific departure date.",
     schema: z.object({
-      origin: z.string().describe("Departure city or airport code (e.g., Delhi, Mumbai, BLR)"),
-      destination: z.string().describe("Arrival city or airport code (e.g., Goa, Jaipur, BOM)"),
+      origin: z.string().describe("Departure city name (e.g., Delhi, Mumbai, Kanpur)"),
+      destination: z.string().describe("Arrival city name (e.g., Goa, Jaipur, Mumbai)"),
       departureDate: z.string().describe("Date of travel in YYYY-MM-DD format"),
       passengers: z.number().default(1).describe("Number of adult passengers")
     })
@@ -60,21 +63,23 @@ export const searchFlightsTool = tool(
 export const searchTrainsTool = tool(
   async ({ origin, destination, departureDate, passengers = 1 }) => {
     try {
-      const results = await searchTrains({ origin, destination, departureDate, passengers });
+      const cleanOrigin = normalizeCityName(origin);
+      const cleanDest = normalizeCityName(destination);
+      const results = await searchTrains({ origin: cleanOrigin, destination: cleanDest, departureDate, passengers });
       if (!results?.length) {
-        return JSON.stringify({ status: "empty", origin, destination, departureDate, message: `No live trains found from ${origin} to ${destination} on ${departureDate}.` });
+        return JSON.stringify({ status: "empty", origin: cleanOrigin, destination: cleanDest, departureDate, message: `No live trains found from ${cleanOrigin} to ${cleanDest} on ${departureDate}.` });
       }
-      return JSON.stringify({ status: "success", origin, destination, departureDate, count: results.length, trains: results.slice(0, 3) });
+      return JSON.stringify({ status: "success", origin: cleanOrigin, destination: cleanDest, departureDate, count: results.length, trains: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }
   },
   {
     name: "search_trains",
-    description: "Search live Indian Railways (IRCTC) trains between two cities or station codes.",
+    description: "Search live Indian Railways (IRCTC) trains. Always pass normalized Indian CITY names (no state names) or railway station codes — NEVER pass airport IATA codes (BOM, GOI, DEL).",
     schema: z.object({
-      origin: z.string().describe("Origin city or station code (e.g., Delhi, NDLS)"),
-      destination: z.string().describe("Destination city or station code (e.g., Jaipur, JP)"),
+      origin: z.string().describe("Origin Indian CITY name or railway station code (e.g., 'Mumbai', 'Delhi', 'Kanpur', 'CSMT', 'NDLS' — NOT airport code BOM/DEL)"),
+      destination: z.string().describe("Destination Indian CITY name or railway station code (e.g., 'Goa', 'Jaipur', 'MAO', 'JP' — NOT airport code GOI/JAI)"),
       departureDate: z.string().describe("Date of journey in YYYY-MM-DD format"),
       passengers: z.number().default(1).describe("Number of passengers")
     })
@@ -84,11 +89,12 @@ export const searchTrainsTool = tool(
 export const searchHotelsTool = tool(
   async ({ destination, landmark, radiusKm = 6 }) => {
     try {
-      const results = await searchHotels({ destination, landmark: landmark || null, radiusKm: Number(radiusKm) || 6, max: 8 });
+      const cleanDest = normalizeCityName(destination);
+      const results = await searchHotels({ destination: cleanDest, landmark: landmark || null, radiusKm: Number(radiusKm) || 6, max: 8 });
       if (!results?.length) {
-        return JSON.stringify({ status: "empty", message: `No hotels found in ${destination}.` });
+        return JSON.stringify({ status: "empty", destination: cleanDest, message: `No hotels found in ${cleanDest}.` });
       }
-      return JSON.stringify({ status: "success", count: results.length, hotels: results.slice(0, 3) });
+      return JSON.stringify({ status: "success", destination: cleanDest, count: results.length, hotels: results.slice(0, 3) });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }
