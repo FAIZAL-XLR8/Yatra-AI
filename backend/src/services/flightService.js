@@ -1,6 +1,7 @@
 import axios from "axios";
 import { config } from "../config/env.js";
 import { resolveIataCode } from "./iataResolver.js";
+import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 /**
  * Search live flights via LiteAPI v3.0 (Nuitée Connect) using LITEAPI_KEY.
@@ -197,11 +198,13 @@ async function searchFlightsViaRapidApi({ originIata, destIata, departureDate, p
 }
 
 export async function searchFlights({ origin, destination, departureDate, passengers = 1 }) {
-  const originIata = await resolveIataCode(origin);
-  const destIata = await resolveIataCode(destination);
+  const normalizedOrigin = normalizeCityName(origin);
+  const normalizedDestination = normalizeCityName(destination);
+  const originIata = await resolveIataCode(normalizedOrigin);
+  const destIata = await resolveIataCode(normalizedDestination);
 
   if (!originIata || !destIata) {
-    throw new Error(`Unable to resolve airport IATA code for "${origin}" or "${destination}".`);
+    throw new Error(`Unable to resolve airport IATA code for "${normalizedOrigin || origin}" or "${normalizedDestination || destination}".`);
   }
 
   if (originIata === destIata) {

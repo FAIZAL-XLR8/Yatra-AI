@@ -59,25 +59,69 @@ export function ItineraryPlanner() {
 
   const day = days[dayIndex] || days[0]
 
-  const points = useMemo(
-    () => (day?.stops || []).map((s, i) => ({
-      id: `${day.day}-${s.title}`,
-      lat: s.lat,
-      lng: s.lng,
-      label: s.title,
-      badge: String(i + 1),
-    })),
-    [day],
+  const hotelNode = useMemo(() => {
+    const startHotel = currentTrip?.itinerary?.startAndEndHotel
+    const selHotel = currentTrip?.selectedHotel
+    const lat = Number(startHotel?.latitude ?? selHotel?.geoCode?.latitude)
+    const lng = Number(startHotel?.longitude ?? selHotel?.geoCode?.longitude)
+    const name = startHotel?.name || selHotel?.name
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      return null
+    }
+    return {
+      id: `${day.day}-hotel-H`,
+      lat,
+      lng,
+      label: `H · ${name} (Start & Return)`,
+      name,
+      badge: 'H',
+      isHotel: true,
+    }
+  }, [currentTrip, day])
+
+  const stopPoints = useMemo(
+    () =>
+      (day?.stops || []).map((s, i) => ({
+        id: `${day.day}-${s.title}`,
+        lat: s.lat,
+        lng: s.lng,
+        label: `${i + 1} · ${s.title}`,
+        badge: String(i + 1),
+        isHotel: false,
+      })),
+    [day]
   )
 
+  const points = useMemo(
+    () => (hotelNode ? [hotelNode, ...stopPoints] : stopPoints),
+    [hotelNode, stopPoints]
+  )
+
+  // Closed TSP loop path: H -> 1 -> 2 -> 3 -> 4 -> 5 -> H
+  const routePath = useMemo(() => {
+    if (!stopPoints.length) return []
+    if (hotelNode) return [hotelNode, ...stopPoints, hotelNode]
+    return stopPoints
+  }, [hotelNode, stopPoints])
+
+  const legs = currentTrip?.itinerary?.legs || []
+  const outboundHotelLeg = legs[0]?.fromType === 'HOTEL' ? legs[0] : null
+  const returnHotelLeg = legs[legs.length - 1]?.toType === 'HOTEL' ? legs[legs.length - 1] : null
+
   const totals = useMemo(() => {
-    if (!day?.stops) return { km: 0, minutes: 0 }
-    const legs = day.stops.slice(0, -1).map((s) => s.travelToNext).filter(Boolean)
-    return {
-      km: legs.reduce((a, l) => a + (l?.km ?? 0), 0),
-      minutes: legs.reduce((a, l) => a + (l?.minutes ?? 0), 0),
+    if (currentTrip?.itinerary?.totalDistanceKm !== undefined) {
+      return {
+        km: Number(currentTrip.itinerary.totalDistanceKm || 0),
+        minutes: Number(currentTrip.itinerary.totalDurationMins || 0),
+      }
     }
-  }, [day])
+    if (!day?.stops) return { km: 0, minutes: 0 }
+    const dayLegs = day.stops.slice(0, -1).map((s) => s.travelToNext).filter(Boolean)
+    return {
+      km: dayLegs.reduce((a, l) => a + (l?.km ?? 0), 0),
+      minutes: dayLegs.reduce((a, l) => a + (l?.minutes ?? 0), 0),
+    }
+  }, [currentTrip, day])
 
   const updateStops = (fn) =>
     setDays((ds) => ds.map((d, i) => (i === dayIndex ? { ...d, stops: fn(d.stops) } : d)))
@@ -107,7 +151,8 @@ export function ItineraryPlanner() {
         <div className="border-b px-4 pt-6 pb-4 md:px-8">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-primary">
-              {currentTrip?.destination || 'Jaipur'} · {currentTrip?.startDate || 'Winter 2026'} · Zero-backtracking
+              {currentTrip?.tripSpec?.destination || currentTrip?.itinerary?.city || currentTrip?.destination || 'Jaipur'} ·{' '}
+              {currentTrip?.tripSpec?.departureDate || currentTrip?.startDate || 'Winter 2026'} · Zero-backtracking
             </p>
             <button
               type="button"
@@ -120,7 +165,7 @@ export function ItineraryPlanner() {
             </button>
           </div>
           <h1 className="mt-1 font-serif text-4xl text-balance">
-            Your {currentTrip?.destination || 'Jaipur'} itinerary
+            Your {currentTrip?.tripSpec?.destination || currentTrip?.itinerary?.city || currentTrip?.destination || 'Jaipur'} itinerary
           </h1>
           <div className="mt-5 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Trip days">
             {days.map((d, i) => (
@@ -166,6 +211,43 @@ export function ItineraryPlanner() {
           </div>
 
           <ol className="mt-6">
+            {hotelNode && (
+              <li className="relative grid grid-cols-[56px_1fr] gap-3">
+                <div className="flex flex-col items-center">
+                  <span className="text-xs font-medium tabular-nums text-amber-600">START</span>
+                  <span className="mt-2 flex size-8 items-center justify-center rounded-full bg-amber-600 text-xs font-bold text-white shadow-soft">
+                    H
+                  </span>
+                  <span className="mt-1 w-px flex-1 bg-border" aria-hidden="true" />
+                </div>
+                <div className="pb-4">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setActiveId(hotelNode.id)}
+                    onMouseEnter={() => setActiveId(hotelNode.id)}
+                    className={cn(
+                      'flex items-center gap-3 rounded-2xl border bg-amber-500/5 p-3 shadow-soft transition-all cursor-pointer',
+                      activeId === hotelNode.id ? 'border-amber-600 shadow-lift' : 'border-amber-500/30'
+                    )}
+                  >
+                    <BedDouble className="size-5 shrink-0 text-amber-600" />
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                        Hotel Base · Start &amp; Return
+                      </p>
+                      <h3 className="font-medium text-sm">{hotelNode.name}</h3>
+                    </div>
+                  </div>
+                  {outboundHotelLeg && (
+                    <p className="mt-3 ml-1 flex items-center gap-2 text-xs text-muted-foreground">
+                      <Car className="size-3.5 text-amber-600" aria-hidden="true" />
+                      Drive (H → 1) · {outboundHotelLeg.durationMins} min · {outboundHotelLeg.distanceKm} km
+                    </p>
+                  )}
+                </div>
+              </li>
+            )}
             {(day?.stops || []).map((stop, i) => {
               const Icon = kindIcon[stop.kind] || Landmark
               const id = `${day.day}-${stop.title}`
@@ -185,7 +267,11 @@ export function ItineraryPlanner() {
                     >
                       {i + 1}
                     </span>
-                    {i < day.stops.length - 1 && <span className="mt-1 w-px flex-1 bg-border" aria-hidden="true" />}
+                    {i < day.stops.length - 1 ? (
+                      <span className="mt-1 w-px flex-1 bg-border" aria-hidden="true" />
+                    ) : hotelNode ? (
+                      <span className="mt-1 w-px flex-1 bg-border" aria-hidden="true" />
+                    ) : null}
                   </div>
                   <div className="pb-4">
                     <div
@@ -263,17 +349,50 @@ export function ItineraryPlanner() {
                         {leg.mode} · {leg.minutes} min · {leg.km} km
                       </p>
                     )}
+                    {i === day.stops.length - 1 && hotelNode && returnHotelLeg && (
+                      <p className="mt-3 ml-1 flex items-center gap-2 text-xs text-muted-foreground">
+                        <Car className="size-3.5 text-amber-600" aria-hidden="true" />
+                        Drive ({day.stops.length} → H) · {returnHotelLeg.durationMins} min · {returnHotelLeg.distanceKm} km
+                      </p>
+                    )}
                   </div>
                 </li>
               )
             })}
+            {hotelNode && (
+              <li className="relative grid grid-cols-[56px_1fr] gap-3">
+                <div className="flex flex-col items-center">
+                  <span className="text-xs font-medium tabular-nums text-amber-600">END</span>
+                  <span className="mt-2 flex size-8 items-center justify-center rounded-full bg-amber-600 text-xs font-bold text-white shadow-soft">
+                    H
+                  </span>
+                </div>
+                <div className="pb-2">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setActiveId(hotelNode.id)}
+                    onMouseEnter={() => setActiveId(hotelNode.id)}
+                    className="flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 shadow-soft cursor-pointer"
+                  >
+                    <BedDouble className="size-5 shrink-0 text-amber-600" />
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                        Return to Hotel
+                      </p>
+                      <h3 className="font-medium text-sm">{hotelNode.name}</h3>
+                    </div>
+                  </div>
+                </div>
+              </li>
+            )}
           </ol>
         </div>
       </div>
 
       <div className="h-[420px] border-t p-3 lg:sticky lg:top-0 lg:h-full lg:flex-1 lg:border-t-0 lg:border-l">
         <div className="relative size-full overflow-hidden rounded-3xl border shadow-soft">
-          <TravelMap points={points} activeId={activeId} showRoute onSelect={setActiveId} />
+          <TravelMap points={points} routePath={routePath} activeId={activeId} showRoute onSelect={setActiveId} />
         </div>
       </div>
     </div>

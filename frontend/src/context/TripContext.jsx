@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { tripApi } from '../services/api'
+import { normalizeCityName } from '../lib/cityNormalizer'
 
 const TripContext = createContext(null)
 
@@ -44,7 +45,12 @@ export function TripProvider({ children }) {
     setLoading(true)
     setError(null)
     try {
-      const res = await tripApi.createTrip(tripSpec)
+      const normalizedSpec = {
+        ...tripSpec,
+        origin: normalizeCityName(tripSpec?.origin),
+        destination: normalizeCityName(tripSpec?.destination),
+      }
+      const res = await tripApi.createTrip(normalizedSpec)
       setTripId(res.tripId)
       await fetchTrip(res.tripId)
       return res
@@ -177,8 +183,18 @@ export function TripProvider({ children }) {
   }
 
   // Phase 5: Pay via Razorpay
-  const payWithRazorpay = async (onSuccess, onError) => {
-    if (!tripId) return
+  const payWithRazorpay = async (onSuccessOrPayload, onError) => {
+    const onSuccess = typeof onSuccessOrPayload === 'function' ? onSuccessOrPayload : null
+
+    if (!tripId) {
+      const noTripErr = new Error(
+        'No saved trip session found. Please sign in and start a trip blueprint before paying via Razorpay.'
+      )
+      setError(noTripErr.message)
+      onError?.(noTripErr)
+      throw noTripErr
+    }
+
     setLoading(true)
     setError(null)
     try {
@@ -186,40 +202,59 @@ export function TripProvider({ children }) {
 
       // If Razorpay SDK is loaded on window
       if (window.Razorpay && orderData.keyId && orderData.keyId !== 'rzp_test_placeholder') {
-        const options = {
-          key: orderData.keyId,
-          amount: orderData.amount,
-          currency: orderData.currency || 'INR',
-          name: 'Yatra AI',
-          description: `Booking for ${orderData.invoice?.destination || 'Trip'}`,
-          order_id: orderData.orderId,
-          handler: async function (response) {
-            try {
-              const verifyRes = await tripApi.verifyPayment(tripId, {
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-              })
-              await fetchTrip(tripId)
-              if (onSuccess) onSuccess(verifyRes)
-            } catch (vErr) {
-              if (onError) onError(vErr)
-            }
-          },
-          prefill: {
-            name: 'Traveler',
-            email: 'traveler@yatra.ai',
-          },
-          theme: {
-            color: '#0d9488',
-          },
-        }
+        return await new Promise((resolve, reject) => {
+          const options = {
+            key: orderData.keyId,
+            amount: orderData.amount,
+            currency: orderData.currency || 'INR',
+            name: 'Yatra AI',
+            description: `Booking for ${orderData.invoice?.destination || 'Trip'}`,
+            order_id: orderData.orderId,
+            handler: async function (response) {
+              try {
+                const verifyRes = await tripApi.verifyPayment(tripId, {
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                })
+                await fetchTrip(tripId)
+                const finalRes = {
+                  ...verifyRes,
+                  bookingId: verifyRes?.razorpayPaymentId || response.razorpay_payment_id,
+                }
+                onSuccess?.(finalRes)
+                resolve(finalRes)
+              } catch (vErr) {
+                setError(vErr.response?.data?.message || vErr.message)
+                onError?.(vErr)
+                reject(vErr)
+              }
+            },
+            modal: {
+              ondismiss: function () {
+                const cancelErr = new Error('Razorpay payment window was closed before completing payment.')
+                onError?.(cancelErr)
+                reject(cancelErr)
+              },
+            },
+            prefill: {
+              name: 'Traveler',
+              email: 'traveler@yatra.ai',
+            },
+            theme: {
+              color: '#0d9488',
+            },
+          }
 
-        const rzp = new window.Razorpay(options)
-        rzp.on('payment.failed', function (failRes) {
-          if (onError) onError(failRes.error)
+          const rzp = new window.Razorpay(options)
+          rzp.on('payment.failed', function (failRes) {
+            const failErr = new Error(failRes?.error?.description || 'Razorpay payment failed.')
+            setError(failErr.message)
+            onError?.(failErr)
+            reject(failErr)
+          })
+          rzp.open()
         })
-        rzp.open()
       } else {
         // Dev/Mock order fallback verification
         const mockVerify = await tripApi.verifyPayment(tripId, {
@@ -228,11 +263,16 @@ export function TripProvider({ children }) {
           razorpay_signature: 'dev_mock_signature',
         })
         await fetchTrip(tripId)
-        if (onSuccess) onSuccess(mockVerify)
+        const finalRes = {
+          ...mockVerify,
+          bookingId: mockVerify?.razorpayPaymentId || orderData.orderId,
+        }
+        onSuccess?.(finalRes)
+        return finalRes
       }
     } catch (err) {
       setError(err.response?.data?.message || err.message)
-      if (onError) onError(err)
+      onError?.(err)
       throw err
     } finally {
       setLoading(false)

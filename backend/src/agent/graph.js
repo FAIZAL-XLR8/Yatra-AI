@@ -28,7 +28,8 @@ function buildModel() {
   return new ChatGroq({
     apiKey: apiKey || "dummy_key",
     model: "openai/gpt-oss-20b",
-    temperature: 0.2
+    temperature: 0.2,
+    streaming: true
   });
 }
 
@@ -44,7 +45,7 @@ export async function getTravelAgentApp() {
 
   const toolNode = new ToolNode(agentTools);
 
-  async function callModelNode(state) {
+  async function callModelNode(state, runnableConfig) {
     const model = buildModel().bindTools(agentTools);
     let messages = state.messages || [];
 
@@ -64,7 +65,7 @@ export async function getTravelAgentApp() {
       messages = messages.slice(cutIdx);
     }
 
-    const response = await model.invoke([new SystemMessage(SYSTEM_PROMPT), ...messages]);
+    const response = await model.invoke([new SystemMessage(SYSTEM_PROMPT), ...messages], runnableConfig);
     return { messages: [response] };
   }
 

@@ -25,8 +25,13 @@ const tripSchema = new mongoose.Schema(
         },
         travelStyle: {
           type: String,
-          enum: ["solo", "couple", "family", "friends"],
-          default: "solo"
+          default: "Heritage & Forts",
+          trim: true
+        },
+        travelTheme: {
+          type: String,
+          default: "Heritage & Forts",
+          trim: true
         },
         dietary: {
           type: String,
