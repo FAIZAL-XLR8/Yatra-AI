@@ -291,7 +291,7 @@ export function ItineraryPlanner() {
                             src={stop.image}
                             alt={stop.title}
                             className="h-full w-full object-cover"
-                            onError={(e) => { e.currentTarget.src = '/images/kinkakuji.png' }}
+                            onError={(e) => { e.currentTarget.src = '/images/jaipur.png' }}
                           />
                         </div>
                       )}
