@@ -574,4 +574,17 @@ export async function getTripItinerary(req, res) {
   }
 }
 
+// @desc    Get all trips belonging to the authenticated user
+// @route   GET /api/trips
+// @access  Private
+export async function getUserTrips(req, res) {
+  try {
+    const trips = await Trip.find({ userId: req.user._id }).sort({ createdAt: -1 });
+    return res.status(200).json({ trips: trips || [] });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+}
+
+
 

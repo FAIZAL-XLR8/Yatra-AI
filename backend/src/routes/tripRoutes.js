@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createTripRequest,
+  getUserTrips,
   getTripById,
   searchTripTransport,
   selectTripTransport,
@@ -33,6 +34,7 @@ router.get("/itinerary", async (req, res) => {
   }
 });
 
+router.get("/", protect, getUserTrips);
 router.post("/", protect, createTripRequest);
 router.get("/:tripId", protect, getTripById);
 
