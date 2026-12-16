@@ -4,6 +4,23 @@ import { resolveIataCode } from "./iataResolver.js";
 import { normalizeCityName } from "../utils/cityNormalizer.js";
 
 /**
+ * Formats LiteAPI v3.0 duration (`{ iso8601, minutes }` or string) into `"Xh Ym"`.
+ */
+function formatLiteApiDuration(totalDuration, legDurations) {
+  const raw = totalDuration ?? legDurations?.[0]?.duration;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+
+  const mins = Number(raw?.minutes);
+  if (Number.isFinite(mins) && mins > 0) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+  }
+
+  return "1h 15m";
+}
+
+/**
  * Search live flights via LiteAPI v3.0 (Nuitée Connect) using LITEAPI_KEY.
  */
 async function searchFlightsViaLiteApi({ originIata, destIata, departureDate, passengers = 1 }) {
@@ -34,26 +51,56 @@ async function searchFlightsViaLiteApi({ originIata, destIata, departureDate, pa
       }
     );
 
-    const offers = response.data?.data || [];
+    const dataArr = Array.isArray(response.data?.data) ? response.data.data : [];
+    // LiteAPI v3.0 returns wrapper items containing `journeys[]`
+    const journeys = dataArr.flatMap((entry) =>
+      Array.isArray(entry?.journeys) ? entry.journeys : [entry]
+    );
+
     const normalized = [];
 
-    for (let i = 0; i < offers.length && normalized.length < 10; i++) {
-      const offer = offers[i];
-      const slices = Array.isArray(offer.slices)
-        ? offer.slices
-        : Array.isArray(offer.itineraries)
-        ? offer.itineraries
+    for (let i = 0; i < journeys.length && normalized.length < 10; i++) {
+      const journey = journeys[i];
+      const offer =
+        journey?.cheapestOffer ||
+        (Array.isArray(journey?.offers) ? journey.offers[0] : null) ||
+        journey;
+
+      const slices = Array.isArray(journey?.slices)
+        ? journey.slices
+        : Array.isArray(journey?.itineraries)
+        ? journey.itineraries
         : [];
-      const firstSlice = slices[0];
-      const segments = Array.isArray(firstSlice?.segments) ? firstSlice.segments : [];
+      const segments = Array.isArray(journey?.segments)
+        ? journey.segments
+        : Array.isArray(slices[0]?.segments)
+        ? slices[0].segments
+        : [];
+
       if (segments.length === 0) continue;
 
       const firstSeg = segments[0];
       const lastSeg = segments[segments.length - 1];
 
-      const carrierCode = firstSeg.carrier?.iataCode || firstSeg.carrierCode || "FL";
-      const airline = firstSeg.carrier?.name || firstSeg.airline || carrierCode;
-      const rawNum = firstSeg.flightNumber || firstSeg.number || "";
+      const carrierCode =
+        firstSeg.carrier?.marketingCode ||
+        firstSeg.carrier?.operatingCode ||
+        firstSeg.carrier?.iataCode ||
+        firstSeg.carrierCode ||
+        "FL";
+      const airline =
+        firstSeg.carrier?.marketingName ||
+        firstSeg.carrier?.operatingName ||
+        firstSeg.carrier?.name ||
+        firstSeg.airline ||
+        carrierCode;
+      const rawNum = String(
+        firstSeg.flight?.marketingNumber ||
+          firstSeg.flight?.operatingNumber ||
+          firstSeg.flightNumber ||
+          firstSeg.number ||
+          ""
+      ).trim();
       const flightNumber = rawNum.startsWith(carrierCode) ? rawNum : `${carrierCode} ${rawNum}`.trim();
 
       const depRaw = firstSeg.departureTime || firstSeg.departure?.at || "";
@@ -62,18 +109,27 @@ async function searchFlightsViaLiteApi({ originIata, destIata, departureDate, pa
       const arrTime = arrRaw.match(/\d{2}:\d{2}/)?.[0] || arrRaw;
 
       const rawPrice =
-        offer.pricing?.display?.total ??
-        offer.pricing?.total ??
-        offer.totalAmount ??
-        offer.price?.total ??
-        offer.price ??
+        offer?.pricing?.display?.perPassenger?.adult?.total ??
+        offer?.pricing?.display?.total ??
+        offer?.pricing?.total ??
+        offer?.totalAmount ??
+        offer?.price?.total ??
+        offer?.price ??
         0;
       const priceInr = Math.round(Number(rawPrice));
-      const duration = firstSlice?.duration || offer.duration || "1h 15m";
+      const duration = formatLiteApiDuration(
+        journey?.totalDuration ?? slices[0]?.duration ?? offer?.duration,
+        journey?.legDurations
+      );
       const stops = Math.max(0, segments.length - 1);
+      const cabin =
+        offer?.segmentFares?.[0]?.cabinClass ||
+        offer?.fare?.cabin ||
+        firstSeg.cabin ||
+        "ECONOMY";
 
       normalized.push({
-        id: String(offer.offerId || offer.id || `LA-${carrierCode}-${i}`),
+        id: String(offer?.offerId || journey?.journeyKey || offer?.id || `LA-${carrierCode}-${i}`),
         type: "FLIGHT",
         providerReference: "LITEAPI",
         carrier: carrierCode,
@@ -83,10 +139,10 @@ async function searchFlightsViaLiteApi({ originIata, destIata, departureDate, pa
         identifier: flightNumber,
         flightNumber,
         flightNo: flightNumber,
-        origin: originIata,
-        destination: destIata,
-        from: originIata,
-        to: destIata,
+        origin: firstSeg.originCode || originIata,
+        destination: lastSeg.destinationCode || destIata,
+        from: firstSeg.originCode || originIata,
+        to: lastSeg.destinationCode || destIata,
         departureTime: depRaw,
         arrivalTime: arrRaw,
         departure: depTime,
@@ -95,7 +151,7 @@ async function searchFlightsViaLiteApi({ originIata, destIata, departureDate, pa
         stops,
         priceInr,
         price: priceInr,
-        cabinClass: (firstSeg.cabin || "ECONOMY").toUpperCase()
+        cabinClass: String(cabin).toUpperCase()
       });
     }
 
