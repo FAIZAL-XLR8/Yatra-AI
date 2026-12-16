@@ -1,12 +1,13 @@
 import { motion, MotionConfig } from 'motion/react'
 import {
   EASE_EDITORIAL,
-  VIEWPORT_ONCE,
   fadeUpVariant,
   staggerContainerVariant,
   staggerItemVariant,
 } from '@/lib/motion'
 import { cn } from '@/lib/utils'
+
+const SAFE_VIEWPORT = { once: true, amount: 0.08 }
 
 /**
  * Global Motion wrapper honoring prefers-reduced-motion across the app.
@@ -40,7 +41,7 @@ export function RevealBlock({ children, className, delay = 0 }) {
       variants={fadeUpVariant}
       initial="hidden"
       whileInView="visible"
-      viewport={VIEWPORT_ONCE}
+      viewport={SAFE_VIEWPORT}
       custom={delay}
       className={className}
     >
@@ -51,14 +52,29 @@ export function RevealBlock({ children, className, delay = 0 }) {
 
 /**
  * Staggered list container and item for destination grids & itineraries.
+ * Defaults to immediate mount animation (`animate="visible"`) so dynamically filtered
+ * or scrolled lists never get stuck hidden. Pass `viewportReveal` for long landing sections.
  */
-export function StaggerGrid({ children, className }) {
+export function StaggerGrid({ children, className, viewportReveal = false }) {
+  if (viewportReveal) {
+    return (
+      <motion.div
+        variants={staggerContainerVariant}
+        initial="hidden"
+        whileInView="visible"
+        viewport={SAFE_VIEWPORT}
+        className={className}
+      >
+        {children}
+      </motion.div>
+    )
+  }
+
   return (
     <motion.div
       variants={staggerContainerVariant}
       initial="hidden"
-      whileInView="visible"
-      viewport={VIEWPORT_ONCE}
+      animate="visible"
       className={className}
     >
       {children}

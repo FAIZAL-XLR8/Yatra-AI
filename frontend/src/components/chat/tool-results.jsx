@@ -24,8 +24,8 @@ import { TrainCard } from '@/components/travel/train-card'
 import { HotelCard } from '@/components/travel/hotel-card'
 import { buttonVariants, Button } from '@/components/ui/button'
 import { downloadTripBillPdf } from '@/lib/generateTripPdf'
-import { inr } from '@/lib/data'
-import { cn } from '@/lib/utils'
+import { destinations as catalogDestinations, inr } from '@/lib/data'
+import { cn, fixWikimediaThumbUrl, getWikimediaOriginalUrl } from '@/lib/utils'
 
 export function ToolLoading({ label }) {
   return (
@@ -347,18 +347,48 @@ export function DestinationGraphCard({ city, existingGraph, initialGraphCreated,
   )
 }
 
+function resolveItineraryHeroImage(destination, previewDays, explicitImage) {
+  if (explicitImage) {
+    return fixWikimediaThumbUrl(explicitImage, { wide: true })
+  }
+
+  const destLower = (destination || '').trim().toLowerCase()
+  if (destLower) {
+    const matched = catalogDestinations.find((d) => {
+      const id = d.id.toLowerCase()
+      const name = d.name.toLowerCase()
+      return destLower === id || destLower.includes(id) || name.includes(destLower) || destLower.includes(name)
+    })
+    if (matched?.image) {
+      return matched.image
+    }
+  }
+
+  for (const day of previewDays || []) {
+    for (const stop of day?.stops || []) {
+      if (stop?.image) {
+        return fixWikimediaThumbUrl(stop.image, { wide: true })
+      }
+    }
+  }
+
+  return null
+}
+
 // ── User-Friendly Itinerary Preview Card ──────────────────────────────────────
 export function ItineraryPreview({
   days = [],
-  destination = 'Jaipur',
+  destination = 'Destination',
   estimatedBudget = 25000,
   image,
   optimizedRoute = null,
 }) {
   const [activeDayIdx, setActiveDayIdx] = useState(0)
+  const [failedSrc, setFailedSrc] = useState(null)
   const previewDays = days.length > 0 ? days : optimizedRoute?.days || []
   const activeDay = previewDays[activeDayIdx] || previewDays[0] || { day: 1, title: 'Optimized Loop', stops: [] }
-  const heroImage = image || '/images/jaipur.png'
+  const heroImage = resolveItineraryHeroImage(destination, previewDays, image)
+  const showHeroImage = Boolean(heroImage && failedSrc !== heroImage)
 
   const legs = optimizedRoute?.legs || []
   const startHotel = optimizedRoute?.startAndEndHotel?.name
@@ -367,14 +397,28 @@ export function ItineraryPreview({
 
   return (
     <section aria-label="Itinerary preview" className="my-3 overflow-hidden rounded-3xl border bg-card shadow-soft">
-      <div className="relative h-40 bg-foreground/10">
-        <img
-          src={heroImage}
-          alt={destination}
-          className="h-full w-full object-cover"
-          onError={(e) => { e.currentTarget.src = '/images/jaipur.png' }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-foreground/90 via-foreground/30 to-transparent" />
+      <div className="relative h-40 bg-gradient-to-br from-[#0b1e27] via-[#133240] to-[#1e4656]">
+        {showHeroImage && (
+          <img
+            src={heroImage}
+            alt={destination}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+            onError={(e) => {
+              const img = e.currentTarget
+              if (!img.dataset.triedOriginal) {
+                const orig = getWikimediaOriginalUrl(img.src)
+                if (orig && orig !== img.src) {
+                  img.dataset.triedOriginal = '1'
+                  img.src = orig
+                  return
+                }
+              }
+              setFailedSrc(heroImage)
+            }}
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0b1e27]/90 via-[#0b1e27]/35 to-transparent" />
         <div className="absolute right-4 bottom-3 left-4 flex items-end justify-between text-background">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground backdrop-blur-md mb-1">

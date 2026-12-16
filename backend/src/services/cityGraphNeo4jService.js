@@ -2,7 +2,7 @@ import { getNeo4jSession } from "../config/neo4j.js";
 import { normalizeCityName, normalizeCityId } from "../utils/cityNormalizer.js";
 import { isValidCoordinate } from "./osrmService.js";
 
-const GRAPH_VERSION = "v3";
+const GRAPH_VERSION = "v5";
 
 /**
  * Checks Neo4j for an existing PERMANENT City -> >=5 Destination graph
@@ -28,7 +28,7 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
 
   try {
     const cityRes = await session.run(
-      `MATCH (c:City { cityId: $cityId })
+      `MATCH (c:City { cityId: $cityId, graphVersion: $graphVersion })
        OPTIONAL MATCH (c)-[rel:HAS_DESTINATION]->(d:Destination)
        WITH c, d, rel
        ORDER BY rel.rank ASC
@@ -41,10 +41,11 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
                 latitude: d.latitude,
                 longitude: d.longitude,
                 category: d.category,
+                image: d.image,
                 rating: d.rating,
                 city: d.city
               } ELSE null END) AS destinations`,
-      { cityId }
+      { cityId, graphVersion: GRAPH_VERSION }
     );
 
     if (!cityRes.records || cityRes.records.length === 0) {
@@ -159,6 +160,7 @@ export async function saveInitialCityGraphInNeo4j(
     city: canonicalCity,
     latitude: Number(d.latitude),
     longitude: Number(d.longitude),
+    image: d.image || null,
     rank: idx + 1,
     rating: d.rating !== undefined && d.rating !== null ? Number(d.rating) : null
   }));
@@ -190,6 +192,7 @@ export async function saveInitialCityGraphInNeo4j(
            dest.latitude = d.latitude,
            dest.longitude = d.longitude,
            dest.category = d.category,
+           dest.image = d.image,
            dest.rating = d.rating,
            dest.city = d.city
        MERGE (c)-[rel:HAS_DESTINATION]->(dest)

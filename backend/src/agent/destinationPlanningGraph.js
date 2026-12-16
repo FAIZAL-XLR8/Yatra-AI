@@ -18,6 +18,7 @@ import {
   deleteTemporaryHotelGraphInNeo4j
 } from "../services/cityGraphNeo4jService.js";
 import { solveExactBitmaskTsp } from "../services/tspSolver.js";
+import { enrichDestination, discoverPopularPlacesViaOpenTripMap } from "../services/destinationEnrichmentService.js";
 import { getNeo4jSession } from "../config/neo4j.js";
 
 /**
@@ -66,42 +67,6 @@ function createStreamingGroqModel() {
     temperature: 0.2,
     streaming: true
   });
-}
-
-/**
- * Categorizes an OpenStreetMap place into clean travel categories.
- */
-function categorisePlace(osmType = "", osmClass = "", name = "") {
-  const s = `${osmType} ${osmClass} ${name}`.toLowerCase();
-  if (s.includes("fort") || s.includes("castle") || s.includes("citadel")) return "FORT";
-  if (s.includes("palace") || s.includes("mahal") || s.includes("haveli")) return "PALACE";
-  if (s.includes("temple") || s.includes("church") || s.includes("basilica") || s.includes("mosque")) return "HERITAGE_SHRINE";
-  if (s.includes("museum")) return "MUSEUM";
-  if (s.includes("monument") || s.includes("memorial") || s.includes("ruin")) return "MONUMENT";
-  if (s.includes("beach")) return "BEACH";
-  if (s.includes("park") || s.includes("garden") || s.includes("lake") || s.includes("zoo")) return "NATURE";
-  return "LANDMARK";
-}
-
-/**
- * Fetches a real description from Wikipedia REST API for a given landmark (with graceful fallback).
- */
-async function fetchWikipediaSummary(placeName, city) {
-  for (const title of [placeName, `${placeName}, ${city}`]) {
-    try {
-      const slug = encodeURIComponent(title.replace(/\s+/g, "_"));
-      const { data } = await axios.get(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`, {
-        headers: { "User-Agent": "YatraAI/1.0 (contact@yatra.ai)" },
-        timeout: 4000
-      });
-      if (data?.extract && data.type !== "disambiguation") {
-        return data.extract.split(". ").slice(0, 2).join(". ").trim() + ".";
-      }
-    } catch {
-      // Skip if article does not exist for exact title
-    }
-  }
-  return null;
 }
 
 /**
@@ -168,6 +133,30 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
   const skipGeneric = new Set(["temple", "church", "museum", "fort", "palace", "beach", "park", "garden", "tourist boats", "india tourism"]);
   const excludeTypes = new Set(["restaurant", "cafe", "fast_food", "bar", "pub", "hotel", "guest_house", "hostel", "bakery", "shop", "supermarket"]);
 
+  // 2A. Prefer popular rated landmarks via OpenTripMap radius around the Nominatim city center
+  if (cityLat !== null && cityLon !== null) {
+    const otmPlaces = await discoverPopularPlacesViaOpenTripMap({
+      latitude: cityLat,
+      longitude: cityLon,
+      limit: 20
+    });
+    for (const p of otmPlaces) {
+      if (candidates.length >= count) break;
+      const cleanName = String(p.name || "").trim();
+      if (!cleanName || cleanName.length < 4 || seenNames.has(cleanName.toLowerCase())) continue;
+      if (cleanName.toLowerCase() === canonicalCity.toLowerCase() || skipGeneric.has(cleanName.toLowerCase())) continue;
+      seenNames.add(cleanName.toLowerCase());
+      candidates.push({
+        item: { type: p.kinds || "", class: "tourism", display_name: `${cleanName}, ${canonicalCity}, India`, extratags: {} },
+        xid: p.xid,
+        name: cleanName,
+        lat: Number(p.point.lat),
+        lon: Number(p.point.lon)
+      });
+    }
+  }
+
+  // 2B. Supplement / fallback via OpenStreetMap Nominatim (prioritizing items that have Wikipedia/Wikidata tags)
   async function collectFromQueries(queryList) {
     const responses = await Promise.allSettled(
       queryList.map((q) =>
@@ -175,7 +164,7 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
           params: {
             q,
             format: "json",
-            limit: 6,
+            limit: 8,
             extratags: 1,
             ...(viewboxParam ? { viewbox: viewboxParam, bounded: 1 } : {})
           },
@@ -197,6 +186,13 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
       }
     }
 
+    // Sort Nominatim items so landmarks with Wikipedia/Wikidata tags come BEFORE untagged neighborhood spots
+    rawItems.sort((a, b) => {
+      const scoreA = (a?.extratags?.wikipedia ? 2 : 0) + (a?.extratags?.wikidata ? 1 : 0);
+      const scoreB = (b?.extratags?.wikipedia ? 2 : 0) + (b?.extratags?.wikidata ? 1 : 0);
+      return scoreB - scoreA;
+    });
+
     for (const item of rawItems) {
       if (candidates.length >= count) break;
       const name = item.display_name?.split(",")[0]?.trim();
@@ -215,11 +211,13 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
       }
 
       seenNames.add(name.toLowerCase());
-      candidates.push({ item, name, lat, lon });
+      candidates.push({ item, xid: null, name, lat, lon });
     }
   }
 
-  await collectFromQueries(primaryQueries);
+  if (candidates.length < count) {
+    await collectFromQueries(primaryQueries);
+  }
   if (candidates.length < count) {
     await collectFromQueries(secondaryQueries);
   }
@@ -230,23 +228,23 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
     );
   }
 
-  // Enrich all N destinations concurrently via Promise.all() — never invent synthetic ratings
+  // Enrich all N destinations concurrently via DestinationEnrichmentService (OpenTripMap, Wikidata, Wikipedia, Wikimedia Commons)
   const enriched = await Promise.all(
-    candidates.slice(0, count).map(async ({ item, name, lat, lon }, idx) => {
-      const wikiSummary = await fetchWikipediaSummary(name, canonicalCity);
-      const category = categorisePlace(item.type, item.class, name);
+    candidates.slice(0, count).map(({ item, xid, name, lat, lon }, idx) => {
       const slug = name.toLowerCase().replace(/[^\w]/g, "_").slice(0, 22);
-
-      return {
+      return enrichDestination({
         id: `${citySlug}_${slug}_${idx + 1}`,
+        xid,
         name,
-        description: wikiSummary || `${name} (${item.display_name})`,
+        city: canonicalCity,
+        country: "India",
         latitude: lat,
         longitude: lon,
-        category,
-        rating: null,
-        city: canonicalCity
-      };
+        osmType: item.type,
+        osmClass: item.class,
+        displayName: item.display_name,
+        extratags: item.extratags || {}
+      });
     })
   );
 
@@ -546,11 +544,45 @@ export function buildDestinationPlanningGraph({
         check.edges.length >= requiredEdgeCount;
 
       if (isComplete) {
+        // Hydrate any cached Neo4j destinations missing real photos or rich descriptions
+        let needsPersist = false;
+        const top5WithPhotos = await Promise.all(
+          check.destinations.slice(0, 5).map(async (d) => {
+            const hasAddressFallback = String(d.description || "").startsWith(`${d.name} (`);
+            if (d.image && !hasAddressFallback) return d;
+
+            needsPersist = true;
+            const enriched = await enrichDestination({
+              id: d.id,
+              name: d.name,
+              city,
+              country: "India",
+              latitude: d.latitude,
+              longitude: d.longitude,
+              displayName: d.description
+            });
+            return {
+              ...d,
+              description: hasAddressFallback ? enriched.description : d.description,
+              image: d.image || enriched.image || null,
+              category: d.category === "LANDMARK" ? enriched.category : d.category,
+              attribution: enriched.attribution
+            };
+          })
+        );
+
+        if (needsPersist) {
+          saveInitialCityGraphInNeo4j(
+            { city, destinations: top5WithPhotos, edges: [] },
+            { sessionFactory }
+          ).catch(() => {});
+        }
+
         return {
           selectedCity: city,
           existingGraph: true,
           initialGraphCreated: true,
-          destinations: check.destinations.slice(0, 5),
+          destinations: top5WithPhotos,
           destinationEdges: check.edges,
           stage: "CITY_GRAPH_CHECKED"
         };
@@ -945,11 +977,13 @@ export function buildDestinationPlanningGraph({
         return {
           visitOrder: dest.visitOrder,
           id: dest.id,
+          xid: dest.xid || null,
           name: dest.name,
           title: dest.name,
           description: dest.description,
           category: dest.category,
           kind: dest.category?.toLowerCase() || "sight",
+          image: dest.image || null,
           rating: dest.rating,
           latitude: dest.latitude,
           longitude: dest.longitude,

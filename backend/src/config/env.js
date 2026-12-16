@@ -15,5 +15,6 @@ export const config = {
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || "",
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || "",
   groqApiKey: process.env.GROQ_API_KEY || "",
-  liteApiKey: process.env.LITEAPI_KEY || ""
+  liteApiKey: process.env.LITEAPI_KEY || "",
+  openTripMapApiKey: process.env.OPENTRIPMAP_API_KEY || process.env.OPENSTREETMAP_API_KEY || ""
 };

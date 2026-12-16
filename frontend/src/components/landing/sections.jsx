@@ -565,7 +565,7 @@ export function WhatsIncludedSection() {
         </RevealBlock>
 
         {/* 4 Ivory Cards */}
-        <StaggerGrid className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <StaggerGrid viewportReveal className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {included.map(({ icon: Icon, title, desc }) => (
             <StaggerItem key={title}>
               <EditorialHoverCard className="flex h-full flex-col items-center rounded-2xl border border-[#e4d8c4] bg-[#fcfaf6] p-7 text-center shadow-soft transition-colors hover:border-[#c89b52]/60">

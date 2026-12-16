@@ -17,8 +17,29 @@ import {
 import { protect } from "../middleware/authMiddleware.js";
 
 import { buildItinerary } from "../services/itineraryService.js";
+import { getPlaceRichDetails } from "../services/destinationEnrichmentService.js";
 
 const router = express.Router();
+
+// GET /api/trips/place-details?xid=...&name=...&city=...&lat=...&lng=...
+router.get("/place-details", async (req, res) => {
+  try {
+    const { xid, name, city, lat, lng } = req.query;
+    if (!xid && !name) {
+      return res.status(400).json({ message: "Place name or xid is required." });
+    }
+    const details = await getPlaceRichDetails({
+      xid: xid || null,
+      name: name || "",
+      city: city || "",
+      latitude: lat,
+      longitude: lng
+    });
+    return res.json({ details });
+  } catch (err) {
+    return res.status(500).json({ message: err.message || "Failed to fetch place details." });
+  }
+});
 
 // GET /api/trip/itinerary?city=Jaipur
 router.get("/itinerary", async (req, res) => {

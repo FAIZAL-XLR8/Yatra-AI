@@ -5,6 +5,7 @@ import { searchFlights } from "../services/flightService.js";
 import { searchTrains } from "../services/trainService.js";
 import { searchHotels } from "../services/hotelService.js";
 import { buildItinerary } from "../services/itineraryService.js";
+import { fetchWikimediaCommonsPhoto } from "../services/destinationEnrichmentService.js";
 import { normalizeCityName } from "../utils/cityNormalizer.js";
 import Trip from "../models/Trip.js";
 
@@ -225,27 +226,11 @@ export const getWeatherForecastTool = tool(
 export const getPlacePhotosTool = tool(
   async ({ placeName, city }) => {
     try {
-      const query = city ? `${placeName} ${city}` : placeName;
-      const { data } = await axios.get("https://commons.wikimedia.org/w/api.php", {
-        params: {
-          action: "query", generator: "search", gsrsearch: query, gsrlimit: 3,
-          prop: "imageinfo", iiprop: "url|size", format: "json", origin: "*"
-        },
-        headers: { "User-Agent": "YatraAI/1.0" },
-        timeout: 6000
+      const photo = await fetchWikimediaCommonsPhoto(placeName, city || "");
+      return JSON.stringify({
+        place: placeName,
+        photos: photo ? [photo] : []
       });
-      const pages = data?.query?.pages;
-      const photos = [];
-      if (pages) {
-        for (const page of Object.values(pages)) {
-          const url = page.imageinfo?.[0]?.url;
-          if (url && !url.endsWith(".svg") && !url.endsWith(".tif")) photos.push(url);
-        }
-      }
-      if (!photos.length) {
-        photos.push("https://images.unsplash.com/photo-1599661046827-dacff0c0f09a?auto=format&fit=crop&w=800&q=80");
-      }
-      return JSON.stringify({ place: placeName, photos });
     } catch (err) {
       return JSON.stringify({ status: "error", message: err.message });
     }

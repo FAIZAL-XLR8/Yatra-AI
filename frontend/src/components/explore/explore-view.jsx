@@ -72,7 +72,7 @@ export function ExploreView() {
         <p className="mt-6 text-sm text-muted-foreground" aria-live="polite">
           {filtered.length} destinations
         </p>
-        <StaggerGrid className="mt-3 grid gap-4 sm:grid-cols-2">
+        <StaggerGrid key={region} className="mt-3 grid gap-4 sm:grid-cols-2">
           {filtered.map((d) => (
             <StaggerItem key={d.id}>
               <EditorialHoverCard
@@ -86,6 +86,9 @@ export function ExploreView() {
                   <img
                     src={d.image}
                     alt={`${d.name}, ${d.country}`}
+                    onError={(e) => {
+                      e.currentTarget.src = '/images/hero-palace-sunset.jpg'
+                    }}
                     className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
                   <span className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-background/90 px-2 py-1 text-xs font-medium backdrop-blur">
