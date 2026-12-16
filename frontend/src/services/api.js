@@ -20,6 +20,8 @@ export const authApi = {
 
 // ── Trip State Machine Endpoints ──────────────────────────────────────────────
 export const tripApi = {
+  // Get all authenticated user trips
+  getTrips: () => api.get('/trips').then((res) => res.data),
   // Phase 0: Validate & create trip spec
   createTrip: (tripSpec) => api.post('/trips', tripSpec).then((res) => res.data),
   getTrip: (tripId) => api.get(`/trips/${tripId}`).then((res) => res.data),

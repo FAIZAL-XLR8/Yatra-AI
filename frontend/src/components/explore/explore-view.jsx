@@ -2,17 +2,15 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Search, Sparkles, Star } from 'lucide-react'
 import { TravelMap } from '@/components/map/travel-map'
+import { StaggerGrid, StaggerItem, EditorialHoverCard } from '@/components/ui/motion-primitives'
 import { destinations, inr } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
 const regions = ['All', 'North India', 'South India', 'West & Coast', 'Himalayas', 'Heritage & Central']
-const vibes = Array.from(new Set(destinations.flatMap((d) => d.vibe)))
 
 export function ExploreView() {
   const [query, setQuery] = useState('')
   const [region, setRegion] = useState('All')
-  const [vibe, setVibe] = useState(null)
-  const [budget, setBudget] = useState(30000)
   const [activeId, setActiveId] = useState(null)
 
   const filtered = useMemo(
@@ -20,11 +18,9 @@ export function ExploreView() {
       destinations.filter(
         (d) =>
           (region === 'All' || d.region === region) &&
-          (!vibe || d.vibe.includes(vibe)) &&
-          d.priceFrom <= budget &&
           `${d.name} ${d.state || ''} ${d.country}`.toLowerCase().includes(query.toLowerCase()),
       ),
-    [query, region, vibe, budget],
+    [query, region],
   )
 
   const points = useMemo(
@@ -63,7 +59,7 @@ export function ExploreView() {
                 aria-pressed={region === r}
                 onClick={() => setRegion(r)}
                 className={cn(
-                  'rounded-full border px-3.5 py-1.5 text-sm transition-colors',
+                  'rounded-full border px-3.5 py-1.5 text-sm transition-colors cursor-pointer',
                   region === r ? 'border-foreground bg-foreground text-background' : 'hover:bg-secondary',
                 )}
               >
@@ -71,50 +67,19 @@ export function ExploreView() {
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Vibe">
-            {vibes.map((v) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={vibe === v}
-                onClick={() => setVibe(vibe === v ? null : v)}
-                className={cn(
-                  'rounded-full px-3 py-1 text-xs transition-colors',
-                  vibe === v ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground hover:bg-accent',
-                )}
-              >
-                {v}
-              </button>
-            ))}
-          </div>
-          <label className="flex flex-col gap-2 text-sm">
-            <span className="flex justify-between">
-              <span className="text-muted-foreground">Max budget per person</span>
-              <span className="font-medium tabular-nums">{inr(budget)}</span>
-            </span>
-            <input
-              type="range"
-              min={30000}
-              max={200000}
-              step={5000}
-              value={budget}
-              onChange={(e) => setBudget(Number(e.target.value))}
-              className="accent-primary"
-            />
-          </label>
         </div>
 
         <p className="mt-6 text-sm text-muted-foreground" aria-live="polite">
           {filtered.length} destinations
         </p>
-        <ul className="mt-3 grid gap-4 sm:grid-cols-2">
+        <StaggerGrid className="mt-3 grid gap-4 sm:grid-cols-2">
           {filtered.map((d) => (
-            <li key={d.id}>
-              <article
+            <StaggerItem key={d.id}>
+              <EditorialHoverCard
                 onMouseEnter={() => setActiveId(d.id)}
                 className={cn(
-                  'group overflow-hidden rounded-3xl border bg-card shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-lift',
-                  activeId === d.id && 'border-primary/40',
+                  'group overflow-hidden rounded-3xl border bg-card shadow-soft transition-colors',
+                  activeId === d.id && 'border-[#c89b52]/60 shadow-lift',
                 )}
               >
                 <div className="relative aspect-[4/3] overflow-hidden bg-secondary">
@@ -130,8 +95,8 @@ export function ExploreView() {
                 </div>
                 <div className="p-4">
                   <div className="flex items-baseline justify-between gap-2">
-                    <h2 className="text-lg font-semibold">{d.name}</h2>
-                    <p className="text-xs text-muted-foreground">{d.country}</p>
+                    <h2 className="font-serif text-xl font-semibold">{d.name}</h2>
+                    <p className="text-xs text-muted-foreground">{d.state || d.country}</p>
                   </div>
                   <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{d.blurb}</p>
                   <div className="mt-4 flex items-center justify-between">
@@ -141,17 +106,17 @@ export function ExploreView() {
                     </p>
                     <Link
                       to={`/planner?q=${encodeURIComponent(`Plan a 5-day trip to ${d.name} for two from Delhi during ${d.bestTime}.`)}`}
-                      className="flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
+                      className="btn-gold flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
                     >
                       <Sparkles className="size-3.5" aria-hidden="true" />
                       Plan with AI
                     </Link>
                   </div>
                 </div>
-              </article>
-            </li>
+              </EditorialHoverCard>
+            </StaggerItem>
           ))}
-        </ul>
+        </StaggerGrid>
       </div>
       <div className="h-[420px] p-3 xl:sticky xl:top-0 xl:h-full xl:flex-1 xl:border-l">
         <div className="size-full overflow-hidden rounded-3xl border shadow-soft">

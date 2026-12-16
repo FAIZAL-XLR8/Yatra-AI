@@ -384,7 +384,16 @@ export function ChatView({ initialPrompt = '' }) {
       activeStreamMsgIdRef.current = null
       setBusy(false)
       setStageState({ stage: 'ERROR', label: '' })
-      setError(data?.message || 'Planning workflow encountered an error.')
+      const msg = data?.message || 'Planning workflow encountered an error.'
+      if (msg.includes('No active LangGraph checkpoint found')) {
+        setPlanThreadId(null)
+        setAwaitingInterrupt(null)
+        localStorage.removeItem('yatra_plan_thread_id')
+        localStorage.removeItem('yatra_plan_session_id')
+        setError('Your previous planning session expired after a server restart. Click "New Plan" or submit a fresh blueprint to continue.')
+        return
+      }
+      setError(msg)
     }
 
     const handleChatComplete = (data) => {
@@ -619,7 +628,10 @@ export function ChatView({ initialPrompt = '' }) {
 
   // HITL Gate #1: Resume paused LangGraph checkpoint with selected transport -> Check City Graph -> Fresh Hotel Search
   const handleSelectTransport = async (item, type) => {
-    if (busy) return
+    if (busy || selectedTransportItem) return
+    setBusy(true)
+    setError(null)
+
     const normalizedTransport = {
       ...item,
       type: String(item.type || type || 'FLIGHT').toUpperCase(),
@@ -708,12 +720,13 @@ export function ChatView({ initialPrompt = '' }) {
     }
 
     // Fallback when transport cards came from free-form chat
-    await handleSend(`I selected ${label} (${code}). Please search fresh hotels in ${dest}.`)
+    await handleSend(`I selected ${label} (${code}). Please search fresh hotels in ${dest}.`, null, true)
   }
 
   // HITL Gate #2: Resume paused LangGraph checkpoint with selected hotel -> Temp Graph -> OSRM -> TSP -> Cleanup
   const handleSelectHotel = async (hotelItem) => {
     if (busy) return
+    setBusy(true)
     selectedHotelRef.current = hotelItem
     try {
       await selectHotel(hotelItem)
@@ -801,6 +814,7 @@ export function ChatView({ initialPrompt = '' }) {
       return
     }
 
+    setBusy(false)
     setMessages((prev) => [
       ...prev,
       {

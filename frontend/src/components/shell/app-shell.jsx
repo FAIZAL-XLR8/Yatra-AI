@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   CalendarRange,
@@ -12,12 +12,10 @@ import {
   Ticket,
   X,
   Sparkles,
-  User,
 } from 'lucide-react'
 import { Logo } from '../logo'
 import { useTrip } from '../../context/TripContext'
 import { useAuth } from '../../context/AuthContext'
-import { initialTrips } from '../../lib/data'
 import { cn } from '../../lib/utils'
 
 const nav = [
@@ -48,13 +46,13 @@ function SidebarContent({ collapsed, onNavigate }) {
                 onClick={onNavigate}
                 title={collapsed ? label : undefined}
                 className={cn(
-                  'flex h-10 items-center gap-3 rounded-xl px-3 text-sm transition-colors',
+                  'flex h-10 items-center gap-3 rounded-xl px-3 text-sm transition-all',
                   collapsed && 'justify-center px-0',
                   isPrimary
-                    ? 'mb-2 bg-foreground font-medium text-background hover:bg-foreground/90'
+                    ? 'mb-2 bg-[#0b1e27] font-medium text-[#fcfaf6] shadow-xs hover:bg-[#133240] border border-[#c89b52]/30'
                     : active
-                    ? 'bg-sidebar-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground'
+                    ? 'bg-[#e8decb] font-semibold text-[#1b1917] border border-[#c89b52]/30'
+                    : 'text-[#686056] hover:bg-[#e8decb]/65 hover:text-[#1b1917]'
                 )}
               >
                 <Icon className="size-4 shrink-0" aria-hidden="true" />
@@ -64,35 +62,22 @@ function SidebarContent({ collapsed, onNavigate }) {
           })}
         </nav>
 
-        {!collapsed && (
+        {!collapsed && currentTrip?.tripSpec?.destination && (
           <div className="mt-6 px-3">
             <p className="px-3 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-              Recent journeys
+              Active journey
             </p>
             <ul className="mt-2 flex flex-col gap-0.5">
-              {currentTrip?.tripSpec?.destination && (
-                <li>
-                  <Link
-                    to="/itinerary"
-                    onClick={onNavigate}
-                    className="flex items-center gap-2 truncate rounded-lg bg-primary/10 px-3 py-2 text-sm font-medium text-primary transition-colors"
-                  >
-                    <Sparkles className="size-3.5 shrink-0" />
-                    <span className="truncate">{currentTrip.tripSpec.destination}</span>
-                  </Link>
-                </li>
-              )}
-              {initialTrips.map((t) => (
-                <li key={t.id}>
-                  <Link
-                    to="/itinerary"
-                    onClick={onNavigate}
-                    className="block truncate rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-foreground"
-                  >
-                    {t.title}
-                  </Link>
-                </li>
-              ))}
+              <li>
+                <Link
+                  to="/itinerary"
+                  onClick={onNavigate}
+                  className="flex items-center gap-2 truncate rounded-lg bg-primary/10 px-3 py-2 text-sm font-medium text-primary transition-colors"
+                >
+                  <Sparkles className="size-3.5 shrink-0" />
+                  <span className="truncate">{currentTrip.tripSpec.destination}</span>
+                </Link>
+              </li>
             </ul>
           </div>
         )}

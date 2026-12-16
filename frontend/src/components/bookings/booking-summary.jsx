@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle2, CreditCard, Download, Landmark, Loader2, Minus, Plane, Plus, ShieldCheck, Smartphone } from 'lucide-react'
+import { ArrowRight, CheckCircle2, CreditCard, Download, Landmark, Loader2, Minus, Plane, Plus, ShieldCheck, Smartphone, Sparkles } from 'lucide-react'
 import { AirlineLogo } from '@/components/travel/flight-card'
 import { useTrip } from '@/context/TripContext'
 import { useAuth } from '@/context/AuthContext'
@@ -60,7 +60,6 @@ export function BookingSummary() {
     setTravellers,
     payWithRazorpay,
     loading,
-    error,
   } = useTrip()
 
   const [method, setMethod] = useState('upi')
@@ -70,8 +69,14 @@ export function BookingSummary() {
   const [isPaying, setIsPaying] = useState(false)
   const [payError, setPayError] = useState(null)
 
-  const flightTotal = (flight?.price || currentTrip?.selectedTransport?.priceInr || 12450) * travellers
-  const hotelTotal = (hotel?.pricePerNight || currentTrip?.selectedHotel?.pricePerNightInr || 8200) * nights
+  const activeTransport = flight || (currentTrip?.selectedTransport?.identifier ? currentTrip.selectedTransport : null)
+  const activeHotel = hotel || (currentTrip?.selectedHotel?.name ? currentTrip.selectedHotel : null)
+  const hasActiveBooking = Boolean(activeTransport || activeHotel)
+
+  const unitTransportPrice = Number(activeTransport?.priceInr ?? activeTransport?.price ?? 0)
+  const flightTotal = unitTransportPrice * travellers
+  const unitHotelPrice = Number(activeHotel?.pricePerNightInr ?? activeHotel?.pricePerNight ?? 0)
+  const hotelTotal = unitHotelPrice * nights
   const taxes = Math.round((flightTotal + hotelTotal) * 0.12)
   const total = flightTotal + hotelTotal + taxes
 
@@ -169,11 +174,36 @@ export function BookingSummary() {
     )
   }
 
+  if (!hasActiveBooking && !bookingConfirmed) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center md:px-8">
+        <div className="rounded-3xl border border-dashed border-[#d9c8a9] bg-[#fcfaf6] p-12 shadow-soft">
+          <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#0b1e27] text-[#e6bd72]">
+            <Sparkles className="size-5" aria-hidden="true" />
+          </span>
+          <h1 className="mt-4 font-serif text-3xl font-medium">No active booking to review</h1>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+            Select a live flight or IRCTC train and a hotel in the AI Planner first. Once chosen, your real itemized invoice and Razorpay checkout will appear here.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link to="/planner" className="btn-gold inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xs font-semibold">
+              <span>Plan a Journey</span>
+              <ArrowRight className="size-3.5" />
+            </Link>
+            <Link to="/trips" className="inline-flex items-center gap-2 rounded-full border bg-white px-5 py-2.5 text-xs font-medium hover:bg-secondary">
+              My Trips
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 md:px-8">
       <h1 className="font-serif text-4xl">Review & book</h1>
       <p className="mt-1 text-muted-foreground">
-        {currentTrip?.destination || hotel?.city || 'Jaipur'} · {nights} nights · {travellers} traveller{travellers > 1 ? 's' : ''}
+        {currentTrip?.tripSpec?.destination || activeHotel?.city || activeTransport?.to || 'Destination'} · {nights} nights · {travellers} traveller{travellers > 1 ? 's' : ''}
       </p>
 
       {payError && (
@@ -190,51 +220,75 @@ export function BookingSummary() {
               <h2 id="flight-h" className="flex items-center gap-2 font-semibold">
                 <Plane className="size-4 text-primary" aria-hidden="true" /> Transport (Flight / Train)
               </h2>
-              <Link to="/planner?q=Find+flights" className="text-sm text-primary hover:underline">
+              <Link to="/planner" className="text-sm text-primary hover:underline">
                 Change
               </Link>
             </div>
-            <div className="mt-4 flex flex-wrap items-center gap-4">
-              <AirlineLogo flight={flight} />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">
-                  {flight?.airline || 'Air India'} · {flight?.flightNo || 'AI 491'}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {flight?.from || 'DEL'} {flight?.departure || '07:00'} → {flight?.to || 'JAI'} {flight?.arrival || '08:00'} · {flight?.duration || '1h 00m'} ·{' '}
-                  {flight?.stops ? `1 stop (${flight.stopInfo || 'Via BOM'})` : 'Non-stop'}
+            {activeTransport ? (
+              <div className="mt-4 flex flex-wrap items-center gap-4">
+                <AirlineLogo flight={activeTransport} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">
+                    {activeTransport.airline || activeTransport.operatorName || 'Selected Carrier'} ·{' '}
+                    {activeTransport.flightNo || activeTransport.flightNumber || activeTransport.identifier || ''}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {activeTransport.from || activeTransport.origin || ''} {activeTransport.departure || activeTransport.departureTime || ''} →{' '}
+                    {activeTransport.to || activeTransport.destination || ''} {activeTransport.arrival || activeTransport.arrivalTime || ''}
+                    {activeTransport.duration ? ` · ${activeTransport.duration}` : ''}
+                  </p>
+                </div>
+                <p className="text-right text-sm">
+                  <span className="block font-semibold tabular-nums">{inr(flightTotal)}</span>
+                  <span className="text-muted-foreground">{inr(unitTransportPrice)} × {travellers}</span>
                 </p>
               </div>
-              <p className="text-right text-sm">
-                <span className="block font-semibold tabular-nums">{inr(flightTotal)}</span>
-                <span className="text-muted-foreground">{inr(flight?.price || 4250)} × {travellers}</span>
+            ) : (
+              <p className="mt-3 text-sm text-muted-foreground">
+                No flight or train selected yet. Choose one in the AI Planner.
               </p>
-            </div>
+            )}
           </section>
 
           {/* Hotel Stay Section */}
           <section className="overflow-hidden rounded-3xl border bg-card shadow-soft sm:flex" aria-labelledby="hotel-h">
-            <div className="relative aspect-video sm:aspect-auto sm:w-56 bg-secondary">
-              <img
-                src={hotel?.image || '/images/hotel-modern.png'}
-                alt={hotel?.name || 'Hotel'}
-                className="h-full w-full object-cover"
-                onError={(e) => { e.currentTarget.src = '/images/hotel-modern.png' }}
-              />
-            </div>
-            <div className="flex-1 p-5">
-              <div className="flex items-center justify-between">
-                <h2 id="hotel-h" className="font-semibold">{hotel?.name || 'Heritage Haveli Jaipur'}</h2>
-                <Link to="/planner?q=Suggest+hotels" className="text-sm text-primary hover:underline">Change</Link>
+            {activeHotel ? (
+              <>
+                <div className="relative aspect-video sm:aspect-auto sm:w-56 bg-secondary">
+                  <img
+                    src={activeHotel.image || '/images/hotel-modern.png'}
+                    alt={activeHotel.name}
+                    className="h-full w-full object-cover"
+                    onError={(e) => { e.currentTarget.src = '/images/hotel-modern.png' }}
+                  />
+                </div>
+                <div className="flex-1 p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 id="hotel-h" className="font-semibold">{activeHotel.name}</h2>
+                    <Link to="/planner" className="text-sm text-primary hover:underline">Change</Link>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {activeHotel.area || activeHotel.location ? `${activeHotel.area || activeHotel.location}, ` : ''}
+                    {activeHotel.city || currentTrip?.tripSpec?.destination || ''}
+                    {activeHotel.rating || activeHotel.starRating ? ` · ★ ${activeHotel.rating || activeHotel.starRating}` : ''}
+                  </p>
+                  <div className="mt-4 flex flex-col gap-3 border-t pt-4">
+                    <Stepper label="Nights" value={nights} onChange={setNights} min={1} max={14} />
+                    <Stepper label="Travellers" value={travellers} onChange={setTravellers} min={1} max={6} />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 p-5">
+                <div className="flex items-center justify-between">
+                  <h2 id="hotel-h" className="font-semibold">Accommodation</h2>
+                  <Link to="/planner" className="text-sm text-primary hover:underline">Select Stay</Link>
+                </div>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  No hotel selected yet. Pick a verified stay in the AI Planner to include it in this invoice.
+                </p>
               </div>
-              <p className="text-sm text-muted-foreground">
-                {hotel?.area ? `${hotel.area}, ` : ''}{hotel?.city || 'Jaipur'} · ★ {hotel?.rating || 4.8}
-              </p>
-              <div className="mt-4 flex flex-col gap-3 border-t pt-4">
-                <Stepper label="Nights" value={nights} onChange={setNights} min={1} max={14} />
-                <Stepper label="Travellers" value={travellers} onChange={setTravellers} min={1} max={6} />
-              </div>
-            </div>
+            )}
           </section>
 
           {/* Payment Method Selector (Strictly Razorpay Direct Channels - NO Wallet) */}
@@ -268,24 +322,25 @@ export function BookingSummary() {
         </div>
 
         {/* Itemized Price Summary Side Panel */}
-        <aside className="h-fit rounded-3xl bg-foreground p-6 text-background lg:sticky lg:top-6" aria-label="Price summary">
-          <h2 className="font-semibold">Price summary</h2>
+        <aside className="h-fit rounded-3xl bg-[#0b1e27] p-6 text-[#fcfaf6] border border-[#e6bd72]/25 shadow-lift lg:sticky lg:top-6" aria-label="Price summary">
+          <p className="text-[10px] font-semibold tracking-[0.22em] text-[#e6bd72] uppercase">Verified Invoice</p>
+          <h2 className="mt-1 font-serif text-2xl font-medium">Price summary</h2>
           <dl className="mt-5 flex flex-col gap-3 text-sm">
             <div className="flex justify-between">
-              <dt className="opacity-70">Transport ({travellers} traveller{travellers > 1 ? 's' : ''})</dt>
+              <dt className="text-[#a8bac2]">Transport ({travellers} traveller{travellers > 1 ? 's' : ''})</dt>
               <dd className="tabular-nums">{inr(flightTotal)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="opacity-70">Hotel ({nights} night{nights > 1 ? 's' : ''})</dt>
+              <dt className="text-[#a8bac2]">Hotel ({nights} night{nights > 1 ? 's' : ''})</dt>
               <dd className="tabular-nums">{inr(hotelTotal)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="opacity-70">GST Taxes & Fees (12%)</dt>
+              <dt className="text-[#a8bac2]">GST Taxes & Fees (12%)</dt>
               <dd className="tabular-nums">{inr(taxes)}</dd>
             </div>
-            <div className="mt-2 flex justify-between border-t border-background/15 pt-4 text-lg font-semibold">
+            <div className="mt-2 flex justify-between border-t border-white/15 pt-4 text-lg font-semibold">
               <dt>Total</dt>
-              <dd className="tabular-nums">{inr(total)}</dd>
+              <dd className="tabular-nums text-[#e6bd72]">{inr(total)}</dd>
             </div>
           </dl>
 
@@ -293,7 +348,7 @@ export function BookingSummary() {
             type="button"
             onClick={handleCheckout}
             disabled={isPaying || loading}
-            className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary font-medium text-primary-foreground transition-all hover:brightness-110 disabled:opacity-50"
+            className="btn-gold mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold disabled:opacity-50 cursor-pointer"
           >
             {isPaying ? (
               <>
@@ -303,8 +358,8 @@ export function BookingSummary() {
               `Pay ${inr(total)} with Razorpay`
             )}
           </button>
-          <p className="mt-4 flex items-center justify-center gap-1.5 text-xs opacity-60">
-            <ShieldCheck className="size-3.5" aria-hidden="true" /> Secured by Razorpay · instant confirmation
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-[#a8bac2]">
+            <ShieldCheck className="size-3.5 text-[#e6bd72]" aria-hidden="true" /> Secured by Razorpay · instant confirmation
           </p>
         </aside>
       </div>
