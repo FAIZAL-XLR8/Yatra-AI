@@ -45,6 +45,7 @@ export const tripApi = {
   optimizeItinerary: (tripId, params = {}) =>
     api.post(`/trips/${tripId}/itinerary/optimize`, params).then((res) => res.data),
   getItinerary: (tripId) => api.get(`/trips/${tripId}/itinerary`).then((res) => res.data),
+  getPlaceDetails: (params) => api.get('/trips/place-details', { params }).then((res) => res.data),
 }
 
 // ── AI Agent Endpoints ────────────────────────────────────────────────────────
