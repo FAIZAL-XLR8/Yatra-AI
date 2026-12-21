@@ -1,5 +1,6 @@
 import { clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import { API_BASE_URL } from '@/lib/env'
 
 export function cn(...inputs) {
   return twMerge(clsx(inputs))
@@ -39,7 +40,6 @@ export function getWikimediaOriginalUrl(url) {
     .replace(/\/[^/]+$/, '')
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
 const PROXIED_IMAGE_HOST_RE = /^https?:\/\/(?:upload\.wikimedia\.org|commons\.wikimedia\.org|upload\.wikipedia\.org|en\.wikipedia\.org|api\.opentripmap\.com|opentripmap\.org)\//i
 
 /**
@@ -53,7 +53,7 @@ export function getProxiedPlaceImageUrl(url, { name = '', city = '', wide = fals
   const params = new URLSearchParams({ url: fixed })
   if (name) params.set('name', name)
   if (city) params.set('city', city)
-  return `${API_BASE}/trips/place-image?${params.toString()}`
+  return `${API_BASE_URL}/trips/place-image?${params.toString()}`
 }
 
 const TRIP_STATUS_LABELS = {

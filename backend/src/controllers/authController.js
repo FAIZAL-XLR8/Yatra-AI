@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
-import { generateTokenAndSetCookie } from "../utils/generateToken.js";
+import { generateTokenAndSetCookie, getJwtCookieOptions } from "../utils/generateToken.js";
 
 // @desc    Register a new user
 // @route   POST /api/auth/register
@@ -85,7 +85,7 @@ export async function login(req, res) {
 export function logout(req, res) {
   try {
     res.cookie("jwt", "", {
-      httpOnly: true,
+      ...getJwtCookieOptions(),
       maxAge: 0 // Expire immediately
     });
     res.status(200).json({ message: "Logged out successfully" });

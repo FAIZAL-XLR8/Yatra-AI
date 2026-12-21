@@ -12,9 +12,13 @@ import { initSocketIO } from "./src/realtime/socketManager.js";
 const app = express();
 const httpServer = http.createServer(app);
 
+if (config.isProduction) {
+  app.set("trust proxy", 1);
+}
+
 // Core Middleware
 app.use(cors({
-  origin: config.clientOrigin,
+  origin: config.corsOrigin,
   credentials: true // Allows cookies to travel between frontend & backend
 }));
 app.use(express.json()); // Parses incoming JSON in req.body

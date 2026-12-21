@@ -11,10 +11,10 @@ export function getNeo4jDriver() {
   if (!driver) {
     const { neo4jUri, neo4jUser, neo4jPassword } = config;
 
-    // If password is not provided, do not initialize
-    if (!neo4jPassword) {
+    // If URI or password is not provided, do not initialize
+    if (!neo4jUri || !neo4jPassword) {
       console.warn(
-        "[Neo4j] NEO4J_PASSWORD is not set in .env. Knowledge graph operations will be bypassed."
+        "[Neo4j] NEO4J_URI or NEO4J_PASSWORD is not set in env. Knowledge graph operations will be bypassed."
       );
       return null;
     }

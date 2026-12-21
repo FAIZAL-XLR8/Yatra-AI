@@ -447,7 +447,7 @@ async function executeChatStream({ io, message, tripId = null, threadId }) {
 export function initSocketIO(httpServer, { appOverride = null } = {}) {
   const io = new Server(httpServer, {
     cors: {
-      origin: config.clientOrigin,
+      origin: config.corsOrigin,
       credentials: true
     }
   });

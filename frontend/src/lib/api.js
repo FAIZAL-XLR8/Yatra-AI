@@ -1,11 +1,11 @@
-const BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
+import { BACKEND_ORIGIN } from './env'
 
 const req = async (path, options = {}) => {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 40000);
 
   try {
-    const res = await fetch(`${BASE}${path}`, {
+    const res = await fetch(`${BACKEND_ORIGIN}${path}`, {
       headers: { "Content-Type": "application/json" },
       credentials: "include", // sends HTTP-only JWT cookies automatically
       signal: options.signal || controller.signal,
