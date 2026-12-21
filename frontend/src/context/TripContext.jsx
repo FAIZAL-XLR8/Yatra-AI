@@ -9,7 +9,7 @@ export function TripProvider({ children }) {
   const [currentTrip, setCurrentTrip] = useState(null)
   const [flight, setFlight] = useState(null)
   const [hotel, setHotel] = useState(null)
-  const [nights, setNights] = useState(3)
+  const [nights, setNights] = useState(1)
   const [travellers, setTravellers] = useState(2)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)

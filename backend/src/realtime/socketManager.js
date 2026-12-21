@@ -16,17 +16,17 @@ const NODE_STAGE_MAP = {
   train_search: { stage: "SEARCHING_TRANSPORT", label: "Searching flights and trains" },
   summarize_transport: { stage: "SUMMARIZING_TRANSPORT", label: "Preparing transport summary" },
   transport_selection_interrupt: { stage: "AWAITING_TRANSPORT_SELECTION", label: "Waiting for transport selection" },
-  check_existing_city_graph: { stage: "CHECKING_CITY_GRAPH", label: "Checking city graph" },
-  fetch_top_destinations: { stage: "DISCOVERING_DESTINATIONS", label: "Discovering destinations" },
-  build_initial_city_graph: { stage: "BUILDING_CITY_GRAPH", label: "Building permanent city destination graph" },
-  hotel_search: { stage: "SEARCHING_HOTELS", label: "Searching fresh hotels" },
-  summarize_hotels: { stage: "SUMMARIZING_HOTELS", label: "Preparing hotel options" },
+  check_existing_city_graph: { stage: "CHECKING_CITY_GRAPH", label: "Checking city highlights" },
+  fetch_top_destinations: { stage: "DISCOVERING_DESTINATIONS", label: "Discovering top attractions" },
+  build_initial_city_graph: { stage: "BUILDING_CITY_GRAPH", label: "Curating local landmarks" },
+  hotel_search: { stage: "SEARCHING_HOTELS", label: "Searching fresh stays" },
+  summarize_hotels: { stage: "SUMMARIZING_HOTELS", label: "Preparing stay options" },
   hotel_selection_interrupt: { stage: "AWAITING_HOTEL_SELECTION", label: "Waiting for hotel selection" },
-  create_temporary_graph: { stage: "CREATING_TEMP_GRAPH", label: "Creating temporary session graph" },
-  complete_temporary_graph_osrm: { stage: "CALCULATING_OSRM_ROUTES", label: "Calculating OSRM routes" },
+  create_temporary_graph: { stage: "CREATING_TEMP_GRAPH", label: "Preparing route around your stay" },
+  complete_temporary_graph_osrm: { stage: "CALCULATING_OSRM_ROUTES", label: "Calculating driving routes" },
   optimize_destination_order: { stage: "OPTIMIZING_ITINERARY", label: "Optimizing itinerary" },
   return_itinerary: { stage: "GENERATING_ITINERARY", label: "Generating final itinerary" },
-  delete_temporary_graph: { stage: "CLEANING_UP_TEMP_GRAPH", label: "Cleaning up temporary session graph" }
+  delete_temporary_graph: { stage: "CLEANING_UP_TEMP_GRAPH", label: "Finalizing trip plan" }
 };
 
 let ioInstance = null;
@@ -242,7 +242,11 @@ async function executePlanningStream({
         assistantSummary: values.assistantSummary || interruptPayload.message,
         existingGraph: values.existingGraph,
         initialGraphCreated: values.initialGraphCreated,
-        destinations: values.destinations || [],
+        destinations:
+          interruptPayload.destinations ||
+          (Math.min(2, Math.max(1, Number(values.nights) || 1)) === 1
+            ? (values.destinations || []).slice(0, 5)
+            : (values.destinations || []).slice(0, 8)),
         flightResults: values.flightResults || [],
         trainResults: values.trainResults || [],
         flightError: values.flightError || null,
@@ -270,7 +274,10 @@ async function executePlanningStream({
       tempGraphCleanedUp: values.tempGraphCleanedUp,
       selectedHotel: values.selectedHotel,
       hotelCoordinates: values.hotelCoordinates,
-      destinations: values.destinations || [],
+      destinations:
+        Math.min(2, Math.max(1, Number(values.nights) || 1)) === 1
+          ? (values.destinations || []).slice(0, 5)
+          : (values.destinations || []).slice(0, 8),
       itinerary: values.optimizedRoute,
       totalDistance: values.totalDistance,
       totalDuration: values.totalDuration,
@@ -483,7 +490,11 @@ export function initSocketIO(httpServer, { appOverride = null } = {}) {
                 trainError: values.trainError || null,
                 selectedTransport: values.selectedTransport || null,
                 existingGraph: values.existingGraph,
-                destinations: values.destinations || [],
+                destinations:
+                  interruptPayload?.destinations ||
+                  (Math.min(2, Math.max(1, Number(values.nights) || 1)) === 1
+                    ? (values.destinations || []).slice(0, 5)
+                    : (values.destinations || []).slice(0, 8)),
                 hotels: values.hotels || [],
                 selectedHotel: values.selectedHotel || null,
                 optimizedRoute: values.optimizedRoute || null,
@@ -535,9 +546,9 @@ export function initSocketIO(httpServer, { appOverride = null } = {}) {
             departureDate: validated.departureDate,
             returnDate: payload.returnDate || null,
             passengers: validated.passengers,
-            nights: Number(payload.nights || payload.durationDays || 3) || 3,
+            nights: Math.min(2, Math.max(1, Number(payload.nights || payload.durationDays || 1) || 1)),
             travelPreferences: {
-              numberOfDestinations: Number(payload.travelPreferences?.numberOfDestinations || payload.numberOfDestinations || 5) || 5,
+              numberOfDestinations: Math.min(8, Math.max(5, Number(payload.travelPreferences?.numberOfDestinations || payload.numberOfDestinations || 8) || 8)),
               travelTheme: payload.travelPreferences?.travelTheme || payload.travelPreferences?.travelStyle || payload.travelTheme || "Heritage and Forts",
               budgetTier: payload.travelPreferences?.budgetTier || "mid-range"
             }
@@ -577,7 +588,7 @@ export function initSocketIO(httpServer, { appOverride = null } = {}) {
         const app = appOverride || getDestinationPlanningApp();
         const snapshot = await app.getState({ configurable: { thread_id: threadId } });
         if (!snapshot || !snapshot.values || !snapshot.values.selectedCity) {
-          const msg = `No active LangGraph checkpoint found for threadId "${threadId}".`;
+          const msg = `Your planning session expired or was not found. Please start a new plan.`;
           socket.emit("plan:error", { threadId, message: msg });
           ack?.({ ok: false, message: msg });
           return;

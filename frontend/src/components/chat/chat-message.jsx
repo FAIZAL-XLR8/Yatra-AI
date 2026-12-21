@@ -18,7 +18,7 @@ export function AssistantAvatar() {
   )
 }
 
-export function TypingIndicator({ stageLabel = 'Consulting Yatra Graph Engine…' }) {
+export function TypingIndicator({ stageLabel = 'Planning your journey…' }) {
   return (
     <div className="flex items-start gap-3" role="status" aria-label="Yatra is thinking">
       <AssistantAvatar />
@@ -31,7 +31,7 @@ export function TypingIndicator({ stageLabel = 'Consulting Yatra Graph Engine…
           />
         ))}
         <span className="text-xs text-muted-foreground ml-2 font-medium">
-          {stageLabel || 'Consulting Yatra Graph Engine…'}
+          {stageLabel || 'Planning your journey…'}
         </span>
       </div>
     </div>
@@ -84,15 +84,24 @@ export function ChatMessage({ message, onSelectTransport, onSelectHotel, onPay, 
           </div>
         )}
 
-        {/* API Error / Warning Banner (never hides valid results from the other branch) */}
+        {/* Travel Notice Banner (never hides valid results from the other branch) */}
         {toolErrors.length > 0 && (
           <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive space-y-1">
-            <p className="font-semibold">API Notice:</p>
-            {toolErrors.map((err, i) => (
-              <p key={i}>
-                <span className="font-mono font-medium">{err.tool}:</span> {err.message}
-              </p>
-            ))}
+            <p className="font-semibold">Travel Notice:</p>
+            {toolErrors.map((err, i) => {
+              const labelMap = {
+                search_flights: 'Flights',
+                search_trains: 'Trains',
+                search_hotels: 'Stays',
+                route_notice: 'Route',
+              }
+              const label = labelMap[err.tool] || 'Notice'
+              return (
+                <p key={i}>
+                  <span className="font-medium">{label}:</span> {err.message}
+                </p>
+              )
+            })}
           </div>
         )}
 

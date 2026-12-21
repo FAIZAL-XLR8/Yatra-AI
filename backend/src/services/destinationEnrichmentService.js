@@ -21,6 +21,8 @@ function cleanDescription(text) {
 
 function isUsableImageUrl(url) {
   if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+  if (/\/wiki\/Special:FilePath\//i.test(url)) return true;
+  if (/\/wiki\//i.test(url)) return false;
   return !/\.(svg|tif|tiff|pdf)(\?|$)/i.test(url) && !/map|plan|logo|icon|coat_of_arms|flag|emblem/i.test(url);
 }
 
@@ -28,9 +30,19 @@ const ALLOWED_WIKIMEDIA_WIDTHS = [20, 40, 60, 120, 250, 330, 500, 960, 1280, 192
 
 /**
  * Wikimedia CDN strictly returns HTTP 400 unless thumbnail width matches https://w.wiki/GHai steps.
- * OpenTripMap hardcodes `400px-` URLs; snap any non-standard width to the nearest allowed step (e.g. 330px or 500px).
+ * Converts Wikimedia /wiki/File:... webpage links to Special:FilePath redirects and snaps
+ * non-standard thumbnail widths (like OpenTripMap's 400px-) to allowed CDN steps (330px or 500px).
  */
 function normalizeWikimediaImageUrl(url) {
+  if (!url || typeof url !== "string") return null;
+
+  // Convert Wikimedia Commons / Wikipedia File: page URLs to direct image redirect URLs
+  const filePageMatch = url.match(/^https?:\/\/(?:commons\.wikimedia|en\.wikipedia)\.org\/wiki\/(File:[^?#]+)/i);
+  if (filePageMatch?.[1]) {
+    const fileTitle = decodeURIComponent(filePageMatch[1]).replace(/^File:/i, "");
+    url = `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileTitle)}?width=500`;
+  }
+
   if (!isUsableImageUrl(url)) return null;
   const thumbMatch = url.match(/^(https?:\/\/upload\.wikimedia\.org\/wikipedia\/[^/]+\/thumb\/.+\/)(\d+)px-([^/]+)$/i);
   if (thumbMatch) {
@@ -200,7 +212,10 @@ async function fetchFromOpenTripMap({ name, latitude, longitude, xid: knownXid =
     const rawFullDescr = d.wikipedia_extracts?.text || d.info?.descr || null;
     const description = cleanDescription(rawFullDescr);
     const rawImg = d.preview?.source || d.image || null;
-    const image = normalizeWikimediaImageUrl(rawImg);
+    let image = normalizeWikimediaImageUrl(rawImg);
+    if (!image && d.image && d.image !== rawImg) {
+      image = normalizeWikimediaImageUrl(d.image);
+    }
 
     let wikipediaTitle = null;
     if (d.wikipedia && typeof d.wikipedia === "string") {
@@ -617,5 +632,111 @@ export async function getPlaceRichDetails({ xid = null, name = "", city = "", la
     wikidata: otm.wikidata || null,
     source: source || "OpenStreetMap"
   };
+}
+
+const ALLOWED_IMAGE_PROXY_HOSTS = new Set([
+  "upload.wikimedia.org",
+  "commons.wikimedia.org",
+  "upload.wikipedia.org",
+  "en.wikipedia.org",
+  "api.opentripmap.com",
+  "opentripmap.org"
+]);
+
+const IMAGE_PROXY_CACHE = new Map();
+const IMAGE_PROXY_CACHE_MAX = 80;
+const IMAGE_PROXY_TTL_MS = 15 * 60 * 1000;
+
+function getWikimediaOriginalFromThumb(url) {
+  if (!url || !/upload\.wikimedia\.org\/wikipedia\/[^/]+\/thumb\//i.test(url)) return null;
+  return url
+    .replace(/\/wikipedia\/([^/]+)\/thumb\//i, "/wikipedia/$1/")
+    .replace(/\/[^/]+$/, "");
+}
+
+async function downloadAllowlistedImage(targetUrl) {
+  const parsed = new URL(targetUrl);
+  if (!["http:", "https:"].includes(parsed.protocol) || !ALLOWED_IMAGE_PROXY_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error("Disallowed image host.");
+  }
+
+  const res = await axios.get(targetUrl, {
+    responseType: "arraybuffer",
+    headers: {
+      ...WIKI_HEADERS,
+      Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+    },
+    maxRedirects: 5,
+    timeout: 9000,
+    validateStatus: (status) => status >= 200 && status < 300
+  });
+
+  const contentType = String(res.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  if (!contentType.startsWith("image/")) {
+    throw new Error(`Non-image response (${contentType || "unknown"})`);
+  }
+
+  return {
+    buffer: Buffer.from(res.data),
+    contentType
+  };
+}
+
+/**
+ * Fetches and caches allowlisted landmark photos (Wikimedia / OpenTripMap) server-side
+ * with proper Wikimedia User-Agent headers and automatic thumb -> original -> Wikipedia/Commons fallback.
+ */
+export async function fetchProxiedPlaceImage({ url = "", name = "", city = "" } = {}) {
+  const normalized = normalizeWikimediaImageUrl(url);
+  const cacheKey = `${normalized || ""}|${name}|${city}`;
+  const cached = IMAGE_PROXY_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < IMAGE_PROXY_TTL_MS) {
+    return { buffer: cached.buffer, contentType: cached.contentType };
+  }
+
+  const candidates = [];
+  if (normalized) {
+    candidates.push(normalized);
+    const orig = getWikimediaOriginalFromThumb(normalized);
+    if (orig && orig !== normalized) candidates.push(orig);
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const result = await downloadAllowlistedImage(candidate);
+      if (IMAGE_PROXY_CACHE.size >= IMAGE_PROXY_CACHE_MAX) {
+        const oldestKey = IMAGE_PROXY_CACHE.keys().next().value;
+        IMAGE_PROXY_CACHE.delete(oldestKey);
+      }
+      IMAGE_PROXY_CACHE.set(cacheKey, { ...result, ts: Date.now() });
+      return result;
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  // Last-resort lookup by landmark name + city if initial URL expired or failed
+  if (name) {
+    const wiki = await fetchFromWikipedia({ name, city });
+    const commons = wiki.thumbnail || (await fetchWikimediaCommonsPhoto(name, city));
+    const fallbackUrl = normalizeWikimediaImageUrl(commons);
+    if (fallbackUrl) {
+      for (const candidate of [fallbackUrl, getWikimediaOriginalFromThumb(fallbackUrl)].filter(Boolean)) {
+        try {
+          const result = await downloadAllowlistedImage(candidate);
+          if (IMAGE_PROXY_CACHE.size >= IMAGE_PROXY_CACHE_MAX) {
+            const oldestKey = IMAGE_PROXY_CACHE.keys().next().value;
+            IMAGE_PROXY_CACHE.delete(oldestKey);
+          }
+          IMAGE_PROXY_CACHE.set(cacheKey, { ...result, ts: Date.now() });
+          return result;
+        } catch {
+          // Try original
+        }
+      }
+    }
+  }
+
+  throw new Error("Could not resolve landmark photo.");
 }
 

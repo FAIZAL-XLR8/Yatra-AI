@@ -38,3 +38,38 @@ export function getWikimediaOriginalUrl(url) {
     .replace(/\/wikipedia\/([^/]+)\/thumb\//i, '/wikipedia/$1/')
     .replace(/\/[^/]+$/, '')
 }
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
+const PROXIED_IMAGE_HOST_RE = /^https?:\/\/(?:upload\.wikimedia\.org|commons\.wikimedia\.org|upload\.wikipedia\.org|en\.wikipedia\.org|api\.opentripmap\.com|opentripmap\.org)\//i
+
+/**
+ * Routes external Wikimedia / OpenTripMap landmark photos through our backend proxy
+ * so Wikimedia CDN rate-limiting, User-Agent checks, and thumb-width errors never break <img> tags.
+ */
+export function getProxiedPlaceImageUrl(url, { name = '', city = '', wide = false } = {}) {
+  const fixed = fixWikimediaThumbUrl(url, { wide })
+  if (!fixed) return null
+  if (!PROXIED_IMAGE_HOST_RE.test(fixed)) return fixed
+  const params = new URLSearchParams({ url: fixed })
+  if (name) params.set('name', name)
+  if (city) params.set('city', city)
+  return `${API_BASE}/trips/place-image?${params.toString()}`
+}
+
+const TRIP_STATUS_LABELS = {
+  INPUT_VALIDATED: 'Trip Started',
+  TRANSPORT_SEARCHED: 'Transport Ready',
+  TRANSPORT_SELECTED: 'Transport Selected',
+  HOTELS_SEARCHED: 'Stays Available',
+  HOTEL_SELECTED: 'Stay Selected',
+  HOTEL_GRAPH_LINKED: 'Route Ready',
+  ITINERARY_FINALIZED: 'Itinerary Ready',
+  PAYMENT_PENDING: 'Checkout Pending',
+  BOOKING_CONFIRMED: 'Confirmed',
+  FAILED: 'Needs Attention',
+}
+
+export function formatTripStatusLabel(status) {
+  if (!status) return 'Trip Started'
+  return TRIP_STATUS_LABELS[status] || 'In Progress'
+}

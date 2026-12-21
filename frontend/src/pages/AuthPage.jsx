@@ -74,16 +74,16 @@ export default function AuthPage() {
             Craft your India journey in one conversation.
           </h2>
           <p className="text-sm leading-relaxed text-[#cfd9de]">
-            Sign in to synchronize live flights, IRCTC express trains, fresh stays, and Neo4j-optimized
-            zero-backtracking day loops across every device.
+            Sign in to synchronize live flights, IRCTC express trains, fresh stays, and smoothly
+            sequenced day loops across every device.
           </p>
 
           <div className="flex flex-wrap gap-4 pt-2 text-xs text-[#f4e9d6]/90">
             <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="size-3.5 text-[#e6bd72]" /> LangGraph Concierge
+              <Sparkles className="size-3.5 text-[#e6bd72]" /> AI Concierge
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Compass className="size-3.5 text-[#e6bd72]" /> OSRM TSP Routing
+              <Compass className="size-3.5 text-[#e6bd72]" /> Smart Route Planning
             </span>
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 text-[#e6bd72]" /> Razorpay Secured

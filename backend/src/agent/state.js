@@ -67,12 +67,12 @@ export const DestinationPlanningState = Annotation.Root({
   }),
   nights: Annotation({
     reducer: (x, y) => (y !== undefined && y !== null ? Number(y) : x),
-    default: () => 3
+    default: () => 1
   }),
   travelPreferences: Annotation({
     reducer: (x, y) => ({ ...x, ...y }),
     default: () => ({
-      numberOfDestinations: 5,
+      numberOfDestinations: 8,
       travelTheme: "Heritage and Forts",
       budgetTier: "mid-range"
     })
