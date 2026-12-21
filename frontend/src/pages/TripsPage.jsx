@@ -7,7 +7,7 @@ import { buttonVariants } from '@/components/ui/button'
 import { useAuth } from '@/context/AuthContext'
 import { tripApi } from '@/services/api'
 import { inr } from '@/lib/data'
-import { cn } from '@/lib/utils'
+import { cn, formatTripStatusLabel } from '@/lib/utils'
 
 export default function TripsPage() {
   const { user, loading: authLoading } = useAuth()
@@ -102,7 +102,7 @@ export default function TripsPage() {
             </span>
             <h2 className="mt-4 font-serif text-2xl font-medium">You haven&apos;t planned a trip yet</h2>
             <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-              Start a conversation with Yatra AI to search live flights, IRCTC trains, stays, and generate a zero-backtracking route.
+              Start a conversation with Yatra AI to search live flights, IRCTC trains, stays, and generate a personalised day-by-day route.
             </p>
             <div className="mt-6">
               <Link to="/planner" className="btn-gold inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xs font-semibold">
@@ -136,7 +136,7 @@ export default function TripsPage() {
                                 : 'bg-[#efe7da] text-[#8b6324]'
                             )}
                           >
-                            {t.workflowStatus || 'PLANNING'}
+                            {formatTripStatusLabel(t.workflowStatus)}
                           </span>
                           {total > 0 && (
                             <span className="font-serif text-lg font-semibold text-[#1b1917] tabular-nums">

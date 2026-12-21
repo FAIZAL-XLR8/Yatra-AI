@@ -27,12 +27,20 @@ const promptIcons = [CalendarRange, Plane, Compass, BedDouble]
 function mapChatToolOutputs(outputs = [], fallbackDest = 'City') {
   const toolResults = []
   const toolErrors = []
+  const hasAnyTransport = outputs.some(
+    (t) =>
+      (t.name === 'search_flights' && t.output?.flights?.length > 0) ||
+      (t.name === 'search_trains' && t.output?.trains?.length > 0)
+  )
 
   for (const tool of outputs) {
     const name = tool.name
     const out = tool.output || {}
 
     if (out.status === 'error') {
+      if ((name === 'search_trains' || name === 'search_flights') && hasAnyTransport) {
+        continue
+      }
       toolErrors.push({ tool: name, message: out.message || `${name} failed.` })
       continue
     }
@@ -272,8 +280,12 @@ export function ChatView({ initialPrompt = '' }) {
 
         const toolResults = []
         const toolErrors = []
-        if (flightError) toolErrors.push({ tool: 'search_flights', message: flightError })
-        if (trainError) toolErrors.push({ tool: 'search_trains', message: trainError })
+        if (flights.length === 0 && trains.length === 0 && (flightError || trainError)) {
+          toolErrors.push({
+            tool: 'route_notice',
+            message: 'Unable to retrieve transport schedules right now. Please try again in a moment.',
+          })
+        }
 
         if (flights.length > 0) {
           toolResults.push({
@@ -307,13 +319,13 @@ export function ChatView({ initialPrompt = '' }) {
       } else if (intr.type === 'HOTEL_SELECTION') {
         setStageState({ stage: 'AWAITING_HOTEL_SELECTION', label: 'Waiting for hotel selection' })
         const graphMsg = data.existingGraph
-          ? `Reused permanent **${intr.selectedCity}** destination graph from Neo4j (5 attractions).`
-          : `Discovered top ${intr.destinations?.length || 5} destinations in **${intr.selectedCity}** and built the permanent Neo4j + OSRM road graph.`
+          ? `Curated top ${intr.destinations?.length || 5} attractions in **${intr.selectedCity}** for your trip.`
+          : `Discovered the top ${intr.destinations?.length || 5} highlights in **${intr.selectedCity}** for your itinerary.`
 
         upsertAssistantTurnResult({
           fallbackContent:
             data.assistantSummary ||
-            `${graphMsg}\n\nSelect a hotel below to create your session's isolated route graph and optimize your visiting order.`,
+            `${graphMsg}\n\nSelect a hotel below to tailor your daily sightseeing route around your stay.`,
           toolResults: [
             {
               type: 'destination_graph',
@@ -328,7 +340,7 @@ export function ChatView({ initialPrompt = '' }) {
               city: intr.selectedCity,
             },
           ],
-          toolErrors: (data.errors || []).map((e) => ({ tool: 'neo4j_graph', message: e })),
+          toolErrors: (data.errors || []).map((e) => ({ tool: 'route_notice', message: e })),
         })
       }
     }
@@ -349,7 +361,7 @@ export function ChatView({ initialPrompt = '' }) {
       latestItineraryRef.current = tsp
       const spec = activeSpecRef.current || {}
       const priceNight = Number(hotel.pricePerNightInr || hotel.pricePerNight || 0)
-      const nights = Number(spec.durationDays || 3)
+      const nights = Math.min(2, Math.max(1, Number(spec.durationDays || 1)))
       const travellers = Number(spec.passengers || 2)
       const transportCost = Number(transport.priceInr || transport.price || 0)
 
@@ -376,7 +388,7 @@ export function ChatView({ initialPrompt = '' }) {
             },
           },
         ],
-        toolErrors: (data.errors || []).map((e) => ({ tool: 'graph_warning', message: e })),
+        toolErrors: (data.errors || []).map((e) => ({ tool: 'route_notice', message: e })),
       })
     }
 
@@ -385,7 +397,7 @@ export function ChatView({ initialPrompt = '' }) {
       setBusy(false)
       setStageState({ stage: 'ERROR', label: '' })
       const msg = data?.message || 'Planning workflow encountered an error.'
-      if (msg.includes('No active LangGraph checkpoint found')) {
+      if (msg.includes('planning session expired') || msg.includes('checkpoint')) {
         setPlanThreadId(null)
         setAwaitingInterrupt(null)
         localStorage.removeItem('yatra_plan_thread_id')
@@ -562,9 +574,9 @@ export function ChatView({ initialPrompt = '' }) {
       selectedCity: cleanDestination,
       departureDate: normalizedSpec.departureDate,
       passengers: normalizedSpec.passengers,
-      nights: normalizedSpec.durationDays,
+      nights: Math.min(2, Math.max(1, Number(normalizedSpec.durationDays || 1))),
       travelPreferences: {
-        numberOfDestinations: 5,
+        numberOfDestinations: 8,
         travelTheme: normalizedSpec.preferences?.travelStyle || 'Heritage and Forts',
         budgetTier: normalizedSpec.preferences?.budgetTier || 'mid-range',
       },
@@ -585,8 +597,14 @@ export function ChatView({ initialPrompt = '' }) {
 
       const toolResults = []
       const toolErrors = []
-      if (startRes.flightError) toolErrors.push({ tool: 'search_flights', message: startRes.flightError })
-      if (startRes.trainError) toolErrors.push({ tool: 'search_trains', message: startRes.trainError })
+      const flights = startRes.flightResults || []
+      const trains = startRes.trainResults || []
+      if (flights.length === 0 && trains.length === 0 && (startRes.flightError || startRes.trainError)) {
+        toolErrors.push({
+          tool: 'route_notice',
+          message: 'Unable to retrieve transport schedules right now. Please try again in a moment.',
+        })
+      }
       if (startRes.flightResults?.length) {
         toolResults.push({
           tool: 'search_flights',
@@ -707,7 +725,7 @@ export function ChatView({ initialPrompt = '' }) {
                 city: res.selectedCity,
               },
             ],
-            toolErrors: (res.errors || []).map((e) => ({ tool: 'neo4j_graph', message: e })),
+            toolErrors: (res.errors || []).map((e) => ({ tool: 'route_notice', message: e })),
           },
         ])
       } catch (err) {
@@ -739,7 +757,7 @@ export function ChatView({ initialPrompt = '' }) {
     const dest = normalizeCityName(
       activeSpec?.destination || hotelItem.city || currentTrip?.tripSpec?.destination || 'Destination'
     )
-    const nights = activeSpec?.durationDays || 3
+    const nights = Math.min(2, Math.max(1, Number(activeSpec?.durationDays || 1)))
     const travellers = activeSpec?.passengers || currentTrip?.tripSpec?.passengers || 2
 
     if (planThreadId) {
@@ -748,13 +766,13 @@ export function ChatView({ initialPrompt = '' }) {
         {
           id: `usr-${Date.now()}`,
           role: 'user',
-          content: `Selected hotel: ${hotelName}. Build temporary route graph, calculate OSRM routes, and optimize itinerary.`,
+          content: `Selected hotel: ${hotelName}. Plan my daily sightseeing route and itinerary.`,
         },
       ])
 
       setBusy(true)
       setError(null)
-      setStageState({ stage: 'CALCULATING_OSRM_ROUTES', label: 'Calculating OSRM routes' })
+      setStageState({ stage: 'CALCULATING_OSRM_ROUTES', label: 'Planning driving routes' })
 
       const socket = getYatraSocket()
       if (socket.connected) {
@@ -860,7 +878,7 @@ export function ChatView({ initialPrompt = '' }) {
             finalItinerary = optRes?.itinerary || optRes || finalItinerary
           }
 
-          const nights = Number(spec.durationDays || hotel.nights || 3)
+          const nights = Math.min(2, Math.max(1, Number(spec.durationDays || hotel.nights || 1)))
           const travellers = Number(spec.passengers || 2)
           const transportCost = Number(
             verifyRes?.invoice?.transport?.priceInr ?? transport.priceInr ?? transport.price ?? 0
@@ -943,7 +961,7 @@ export function ChatView({ initialPrompt = '' }) {
   const currentStatus = currentTrip?.workflowStatus || 'INPUT_VALIDATED'
   const stg = stageState.stage
   const steps = [
-    { label: 'Trip Blueprint', done: Boolean(activeSpec || messages.length > 0) },
+    { label: 'Trip Details', done: Boolean(activeSpec || messages.length > 0) },
     {
       label: 'Transport',
       done:
@@ -951,13 +969,13 @@ export function ChatView({ initialPrompt = '' }) {
         ['TRANSPORT_SELECTED', 'HOTELS_SEARCHED', 'HOTEL_SELECTED', 'BOOKING_CONFIRMED', 'ITINERARY_FINALIZED'].includes(currentStatus),
     },
     {
-      label: 'City Graph & Stays',
+      label: 'Attractions & Stays',
       done:
         ['AWAITING_HOTEL_SELECTION', 'CREATING_TEMP_GRAPH', 'CALCULATING_OSRM_ROUTES', 'OPTIMIZING_ITINERARY', 'GENERATING_ITINERARY', 'CLEANING_UP_TEMP_GRAPH', 'COMPLETED'].includes(stg) ||
         ['HOTEL_SELECTED', 'BOOKING_CONFIRMED', 'ITINERARY_FINALIZED'].includes(currentStatus),
     },
     {
-      label: 'OSRM & TSP',
+      label: 'Route & Itinerary',
       done: stg === 'COMPLETED' || currentStatus === 'ITINERARY_FINALIZED',
     },
   ]
@@ -994,7 +1012,7 @@ export function ChatView({ initialPrompt = '' }) {
                   ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                   : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
               )}
-              title={socketConnected ? 'Real-time Socket.IO streaming connected' : 'Reconnecting to Socket.IO…'}
+              title={socketConnected ? 'Real-time updates active' : 'Reconnecting live updates…'}
             >
               {socketConnected ? <Wifi className="size-3" /> : <WifiOff className="size-3" />}
               {socketConnected ? 'Live Stream' : 'Reconnecting'}
@@ -1082,15 +1100,15 @@ export function ChatView({ initialPrompt = '' }) {
 
               {busy && (
                 <TypingIndicator
-                  stageLabel={stageState.label ? `${stageState.label}…` : 'Consulting Yatra Graph Engine…'}
+                  stageLabel={stageState.label ? `${stageState.label}…` : 'Planning your journey…'}
                 />
               )}
 
               {awaitingInterrupt && !busy && (
                 <div className="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-2.5 text-xs text-primary font-medium">
                   {awaitingInterrupt === 'TRANSPORT_SELECTION'
-                    ? '⏸️ Waiting for your transport selection above to continue to Neo4j city graph check & fresh hotel search.'
-                    : '⏸️ Waiting for your hotel selection above to build your isolated session route graph & run TSP optimization.'}
+                    ? '⏸️ Select your preferred flight or train above to view top attractions and stays.'
+                    : '⏸️ Select your preferred stay above to build your day-by-day sightseeing itinerary.'}
                 </div>
               )}
 
@@ -1124,7 +1142,7 @@ export function ChatView({ initialPrompt = '' }) {
             busy={busy}
           />
           <p className="mt-2 text-center text-[11px] text-muted-foreground">
-            Yatra AI streams live Indian flights, IRCTC trains, fresh LiteAPI stays, Neo4j graphs &amp; OSRM TSP routes.
+            Yatra AI brings together live Indian flights, IRCTC trains, verified stays, and smart daily itineraries.
           </p>
         </div>
       </div>

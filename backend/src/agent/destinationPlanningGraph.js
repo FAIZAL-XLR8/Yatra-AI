@@ -76,7 +76,7 @@ function createStreamingGroqModel() {
  */
 export async function discoverTopDestinationsReal(city, travelPreferences = {}) {
   const canonicalCity = normalizeCityName(city);
-  const count = Math.min(5, Math.max(1, Number(travelPreferences.numberOfDestinations) || 5));
+  const count = Math.min(8, Math.max(5, Number(travelPreferences.numberOfDestinations) || 8));
   const theme = String(travelPreferences.travelTheme || "Heritage and Forts").trim();
 
   // 1. Geocode the city center first to bound landmark searches within ~35 km
@@ -228,25 +228,33 @@ export async function discoverTopDestinationsReal(city, travelPreferences = {}) 
     );
   }
 
-  // Enrich all N destinations concurrently via DestinationEnrichmentService (OpenTripMap, Wikidata, Wikipedia, Wikimedia Commons)
-  const enriched = await Promise.all(
-    candidates.slice(0, count).map(({ item, xid, name, lat, lon }, idx) => {
-      const slug = name.toLowerCase().replace(/[^\w]/g, "_").slice(0, 22);
-      return enrichDestination({
-        id: `${citySlug}_${slug}_${idx + 1}`,
-        xid,
-        name,
-        city: canonicalCity,
-        country: "India",
-        latitude: lat,
-        longitude: lon,
-        osmType: item.type,
-        osmClass: item.class,
-        displayName: item.display_name,
-        extratags: item.extratags || {}
-      });
-    })
-  );
+  // Enrich all N destinations in bounded batches of 4 to avoid OpenTripMap / Wikimedia rate throttling
+  const selectedCandidates = candidates.slice(0, count);
+  const enriched = [];
+  const batchSize = 4;
+  for (let start = 0; start < selectedCandidates.length; start += batchSize) {
+    const batch = selectedCandidates.slice(start, start + batchSize);
+    const batchResults = await Promise.all(
+      batch.map(({ item, xid, name, lat, lon }, batchIdx) => {
+        const idx = start + batchIdx;
+        const slug = name.toLowerCase().replace(/[^\w]/g, "_").slice(0, 22);
+        return enrichDestination({
+          id: `${citySlug}_${slug}_${idx + 1}`,
+          xid,
+          name,
+          city: canonicalCity,
+          country: "India",
+          latitude: lat,
+          longitude: lon,
+          osmType: item.type,
+          osmClass: item.class,
+          displayName: item.display_name,
+          extratags: item.extratags || {}
+        });
+      })
+    );
+    enriched.push(...batchResults);
+  }
 
   return enriched;
 }
@@ -395,11 +403,11 @@ export function buildDestinationPlanningGraph({
         stage: "SEARCHING_TRANSPORT"
       };
     } catch (err) {
+      console.warn("[DestinationPlanningGraph] Train search unavailable:", err.message);
       return {
         trainResults: [],
         trainSearchStatus: "error",
         trainError: err.message || "Train search failed.",
-        errors: [`Train search failed: ${err.message}`],
         stage: "SEARCHING_TRANSPORT"
       };
     }
@@ -429,20 +437,19 @@ export function buildDestinationPlanningGraph({
       );
     }
 
-    const fallbackMsg = `Found ${flights.length} flight(s) and ${trains.length} train(s) from ${state.origin} to ${state.selectedCity} on ${state.departureDate}. Please select your preferred transport option below to continue.`;
+    const availableParts = [];
+    if (flights.length > 0) availableParts.push(`${flights.length} flight${flights.length > 1 ? "s" : ""}`);
+    if (trains.length > 0) availableParts.push(`${trains.length} train${trains.length > 1 ? "s" : ""}`);
+    const fallbackMsg = `Found ${availableParts.join(" and ")} from ${state.origin} to ${state.selectedCity} on ${state.departureDate}. Please select your preferred transport option below to continue.`;
 
     const systemPrompt =
-      "You are Yatra AI. Briefly summarize the live transport search results in 2 concise sentences without inventing any flight numbers, train numbers, or prices not present in the facts. Prompt the user to select a card below.";
+      "You are Yatra AI. Briefly summarize ONLY the available transport options (flights and/or trains with count > 0) in 2 concise sentences without inventing any flight numbers, train numbers, or prices not present in the facts. Never mention unavailable modes or API errors. Prompt the user to select a card below.";
     const userPrompt = JSON.stringify({
       origin: state.origin,
       destination: state.selectedCity,
       departureDate: state.departureDate,
-      flightsCount: flights.length,
-      cheapestFlightInr: flights[0]?.priceInr ?? null,
-      trainsCount: trains.length,
-      cheapestTrainInr: trains[0]?.priceInr ?? null,
-      flightWarning: flightErr,
-      trainWarning: trainErr
+      ...(flights.length > 0 ? { flightsCount: flights.length, cheapestFlightInr: flights[0]?.priceInr ?? null } : {}),
+      ...(trains.length > 0 ? { trainsCount: trains.length, cheapestTrainInr: trains[0]?.priceInr ?? null } : {})
     });
 
     const summary = await streamLlmNarrative(
@@ -535,25 +542,27 @@ export function buildDestinationPlanningGraph({
 
     try {
       const check = await checkCityGraphInNeo4j(city, { sessionFactory });
-      const requiredEdgeCount = 5 * 4;
+      const requiredNodes = 8;
+      const requiredEdgeCount = requiredNodes * (requiredNodes - 1);
       const isComplete =
         Boolean(check.exists) &&
         Array.isArray(check.destinations) &&
-        check.destinations.length >= 5 &&
+        check.destinations.length >= requiredNodes &&
         Array.isArray(check.edges) &&
         check.edges.length >= requiredEdgeCount;
 
       if (isComplete) {
         // Hydrate any cached Neo4j destinations missing real photos or rich descriptions
         let needsPersist = false;
-        const top5WithPhotos = await Promise.all(
-          check.destinations.slice(0, 5).map(async (d) => {
+        const topWithPhotos = await Promise.all(
+          check.destinations.slice(0, requiredNodes).map(async (d) => {
             const hasAddressFallback = String(d.description || "").startsWith(`${d.name} (`);
             if (d.image && !hasAddressFallback) return d;
 
             needsPersist = true;
             const enriched = await enrichDestination({
               id: d.id,
+              xid: d.xid || null,
               name: d.name,
               city,
               country: "India",
@@ -563,6 +572,7 @@ export function buildDestinationPlanningGraph({
             });
             return {
               ...d,
+              xid: d.xid || enriched.xid || null,
               description: hasAddressFallback ? enriched.description : d.description,
               image: d.image || enriched.image || null,
               category: d.category === "LANDMARK" ? enriched.category : d.category,
@@ -573,7 +583,7 @@ export function buildDestinationPlanningGraph({
 
         if (needsPersist) {
           saveInitialCityGraphInNeo4j(
-            { city, destinations: top5WithPhotos, edges: [] },
+            { city, destinations: topWithPhotos, edges: [] },
             { sessionFactory }
           ).catch(() => {});
         }
@@ -582,7 +592,7 @@ export function buildDestinationPlanningGraph({
           selectedCity: city,
           existingGraph: true,
           initialGraphCreated: true,
-          destinations: top5WithPhotos,
+          destinations: topWithPhotos,
           destinationEdges: check.edges,
           stage: "CITY_GRAPH_CHECKED"
         };
@@ -593,38 +603,43 @@ export function buildDestinationPlanningGraph({
         existingGraph: false,
         initialGraphCreated: false,
         errors: !check.neo4jAvailable
-          ? ["Neo4j unavailable — proceeding with live destination discovery and in-memory OSRM routing."]
+          ? ["Using live destination discovery and route calculation."]
           : [],
         stage: "CITY_GRAPH_CHECKED"
       };
     } catch (err) {
+      console.warn("[DestinationPlanningGraph] City cache check warning:", err.message);
       return {
         selectedCity: city,
         existingGraph: false,
         initialGraphCreated: false,
-        errors: [`Neo4j check error: ${err.message}`],
+        errors: ["Using live destination discovery for this session."],
         stage: "CITY_GRAPH_CHECKED"
       };
     }
   }
 
-  // ── Node 5: Discover Top 5 Real Destinations ───────────────────────────────
+  // ── Node 5: Discover Top 8 Real Destinations ───────────────────────────────
   async function fetchTopDestinationsNode(state) {
-    const top5 = await discoverer(state.selectedCity, state.travelPreferences);
-    if (!Array.isArray(top5) || top5.length < 5) {
+    const top8 = await discoverer(state.selectedCity, {
+      ...state.travelPreferences,
+      numberOfDestinations: 8
+    });
+    if (!Array.isArray(top8) || top8.length < 8) {
       throw new Error(
-        `Destination discovery returned ${Array.isArray(top5) ? top5.length : 0} destinations for "${state.selectedCity}"; at least 5 valid destinations are required.`
+        `Destination discovery returned ${Array.isArray(top8) ? top8.length : 0} destinations for "${state.selectedCity}"; 8 valid destinations are required.`
       );
     }
 
-    for (const d of top5.slice(0, 5)) {
+    const selected = top8.slice(0, 8);
+    for (const d of selected) {
       if (!d?.name || !isValidCoordinate(Number(d.latitude), Number(d.longitude))) {
         throw new Error(`Discovered destination "${d?.name || "unknown"}" is missing valid coordinates.`);
       }
     }
 
     return {
-      destinations: top5.slice(0, 5),
+      destinations: selected,
       stage: "DISCOVERING_DESTINATIONS"
     };
   }
@@ -635,8 +650,8 @@ export function buildDestinationPlanningGraph({
     const errors = [];
     const edges = [];
 
-    if (dests.length < 5) {
-      throw new Error(`Cannot build city graph for "${state.selectedCity}": fewer than 5 destinations.`);
+    if (dests.length < 8) {
+      throw new Error(`Cannot build city graph for "${state.selectedCity}": fewer than 8 destinations.`);
     }
 
     // Calculate real Destination -> Destination OSRM road distance & duration matrix
@@ -680,7 +695,7 @@ export function buildDestinationPlanningGraph({
         { sessionFactory }
       );
     } catch (err) {
-      errors.push(`Neo4j permanent graph save warning: ${err.message}`);
+      console.warn("[DestinationPlanningGraph] Permanent city cache save warning:", err.message);
     }
 
     return {
@@ -696,7 +711,7 @@ export function buildDestinationPlanningGraph({
     const checkin = state.departureDate || undefined;
     let checkout;
     if (checkin) {
-      const nights = Math.max(1, Number(state.nights) || 3);
+      const nights = Math.min(2, Math.max(1, Number(state.nights) || 1));
       const outDate = new Date(`${checkin}T00:00:00Z`);
       if (!Number.isNaN(outDate.getTime())) {
         outDate.setUTCDate(outDate.getUTCDate() + nights);
@@ -722,21 +737,24 @@ export function buildDestinationPlanningGraph({
     };
   }
 
+  function getActiveDestinations(state) {
+    const tripDays = Math.min(2, Math.max(1, Number(state.nights) || 1));
+    const all = state.destinations || [];
+    return tripDays === 1 ? all.slice(0, 5) : all.slice(0, 8);
+  }
+
   // ── Node 8: Stream Real LLM Intro for Destinations & Fresh Hotels ──────────
   async function summarizeHotelsNode(state, runnableConfig) {
-    const destNames = (state.destinations || []).map((d) => d.name).join(", ");
-    const graphLabel = state.existingGraph
-      ? `Reused the permanent Neo4j destination graph for ${state.selectedCity}`
-      : `Built the permanent Neo4j destination graph for ${state.selectedCity} using OSRM road distances`;
-
-    const fallbackMsg = `${graphLabel} (${destNames}) and fetched ${state.hotels.length} live hotel options. Please select a hotel below to calculate your optimized route.`;
+    const visibleDests = getActiveDestinations(state);
+    const destNames = visibleDests.map((d) => d.name).join(", ");
+    const fallbackMsg = `Curated the top ${visibleDests.length} attractions in ${state.selectedCity} (${destNames}) and fetched ${state.hotels.length} live stay options. Please select a hotel below to calculate your optimized route.`;
 
     const systemPrompt =
-      "You are Yatra AI. In 2 concise sentences, tell the user whether their city destination graph was reused or newly built with 5 real landmarks, and prompt them to select one of the live hotels below. Never invent hotel names or prices.";
+      "You are Yatra AI. In 2 concise sentences, briefly highlight the curated landmarks and invite the user to select one of the live hotel options below. Never mention internal databases, graphs, algorithms, or external API names, and never invent hotel names or prices.";
     const userPrompt = JSON.stringify({
       city: state.selectedCity,
       reusedPermanentGraph: Boolean(state.existingGraph),
-      destinations: (state.destinations || []).map((d) => d.name),
+      destinations: visibleDests.map((d) => d.name),
       hotelsCount: state.hotels.length
     });
 
@@ -756,13 +774,14 @@ export function buildDestinationPlanningGraph({
 
   // ── Node 9: HITL Interrupt #2 — Hotel Selection ────────────────────────────
   async function hotelSelectionInterruptNode(state) {
+    const visibleDests = getActiveDestinations(state);
     const selectedHotel = interrupt({
       type: "HOTEL_SELECTION",
       threadId: state.threadId,
       planningSessionId: state.planningSessionId,
       selectedCity: state.selectedCity,
       existingGraph: state.existingGraph,
-      destinations: state.destinations,
+      destinations: visibleDests,
       hotels: state.hotels,
       message: `Select one hotel in ${state.selectedCity} to create your session's temporary route graph and optimize the visiting order.`
     });
@@ -806,7 +825,7 @@ export function buildDestinationPlanningGraph({
         {
           planningSessionId,
           city: state.selectedCity,
-          destinations: state.destinations || [],
+          destinations: getActiveDestinations(state),
           destinationEdges: state.destinationEdges || [],
           hotel: {
             ...state.selectedHotel,
@@ -819,10 +838,10 @@ export function buildDestinationPlanningGraph({
       );
       tempGraphCreated = Boolean(res?.created);
       if (!res?.neo4jAvailable) {
-        errors.push("Neo4j unavailable during temporary graph creation — continuing with in-memory OSRM matrices.");
+        console.warn("[DestinationPlanningGraph] Neo4j unavailable; continuing with in-memory route matrices.");
       }
     } catch (err) {
-      errors.push(`Temporary Neo4j graph creation warning: ${err.message}`);
+      console.warn("[DestinationPlanningGraph] Temporary route store warning:", err.message);
     }
 
     return {
@@ -843,7 +862,7 @@ export function buildDestinationPlanningGraph({
         latitude: state.hotelCoordinates.latitude,
         longitude: state.hotelCoordinates.longitude
       };
-      const dests = state.destinations || [];
+      const dests = getActiveDestinations(state);
       const allPoints = [hotelPoint, ...dests];
 
       const matrix = await matrixCalculator(allPoints);
@@ -901,7 +920,7 @@ export function buildDestinationPlanningGraph({
           { sessionFactory }
         );
       } catch (err) {
-        errors.push(`Temporary Neo4j graph OSRM edge update warning: ${err.message}`);
+        console.warn("[DestinationPlanningGraph] Temporary route store edge update warning:", err.message);
       }
 
       return {
@@ -917,18 +936,73 @@ export function buildDestinationPlanningGraph({
     }
   }
 
+  function sliceSubMatrix(matrix, selectedIndices) {
+    const matrixIndices = [0, ...selectedIndices.map((idx) => idx + 1)];
+    return matrixIndices.map((r) => matrixIndices.map((c) => matrix?.[r]?.[c] ?? null));
+  }
+
+  function selectSingleDayIndices(dests) {
+    const limit = Math.min(5, dests.length);
+    return Array.from({ length: limit }, (_, i) => i);
+  }
+
+  function splitTwoDayIndices(dests, hotelLat, hotelLon, distanceMatrix) {
+    const n = dests.length;
+    const day1Size = Math.ceil(n / 2); // 4 when n=8
+    // Order stops by polar angle around hotel so cyclic partitions form contiguous geographic zones
+    const angled = dests
+      .map((d, i) => ({
+        idx: i,
+        angle: Math.atan2(Number(d.latitude) - hotelLat, Number(d.longitude) - hotelLon)
+      }))
+      .sort((a, b) => a.angle - b.angle)
+      .map((x) => x.idx);
+
+    const clusterSpread = (group) => {
+      let sum = 0;
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) {
+          const a = group[i] + 1;
+          const b = group[j] + 1;
+          sum += Number(distanceMatrix?.[a]?.[b] ?? 0) + Number(distanceMatrix?.[b]?.[a] ?? 0);
+        }
+      }
+      return sum;
+    };
+
+    let bestA = angled.slice(0, day1Size);
+    let bestB = angled.slice(day1Size);
+    let bestScore = Infinity;
+
+    for (let shift = 0; shift < n; shift++) {
+      const rotated = [...angled.slice(shift), ...angled.slice(0, shift)];
+      const groupA = rotated.slice(0, day1Size);
+      const groupB = rotated.slice(day1Size);
+      const score = clusterSpread(groupA) + clusterSpread(groupB);
+      if (score < bestScore) {
+        bestScore = score;
+        bestA = groupA;
+        bestB = groupB;
+      }
+    }
+
+    return [bestA, bestB];
+  }
+
   // ── Node 12: Exact Bitmask TSP Optimization on Temporary Graph ─────────────
   async function optimizeDestinationOrderNode(state) {
     try {
       let distanceMatrix = state.distanceMatrix;
       let durationMatrix = state.durationMatrix;
+      const dests = getActiveDestinations(state);
+      const tripDays = Math.min(2, Math.max(1, Number(state.nights) || 1));
 
       // Read matrices from the isolated temporary Neo4j graph when available
       try {
         const neo4jMatrices = await readTemporaryGraphMatricesFromNeo4j(
           {
             planningSessionId: state.planningSessionId,
-            destinations: state.destinations || []
+            destinations: dests
           },
           { sessionFactory }
         );
@@ -940,22 +1014,56 @@ export function buildDestinationPlanningGraph({
         console.warn("[DestinationPlanningGraph] Using session OSRM matrices directly:", readErr.message);
       }
 
-      const tspResult = solveExactBitmaskTsp({
-        hotel: {
-          name: state.selectedHotel.name,
-          latitude: state.hotelCoordinates.latitude,
-          longitude: state.hotelCoordinates.longitude
-        },
-        destinations: state.destinations || [],
-        distanceMatrix,
-        durationMatrix,
-        objective: "distance"
+      const hotelInfo = {
+        name: state.selectedHotel.name,
+        latitude: state.hotelCoordinates.latitude,
+        longitude: state.hotelCoordinates.longitude
+      };
+
+      const dayBuckets =
+        tripDays >= 2 && dests.length >= 2
+          ? splitTwoDayIndices(dests, hotelInfo.latitude, hotelInfo.longitude, distanceMatrix)
+          : [selectSingleDayIndices(dests)];
+
+      const dayRoutes = dayBuckets.map((indices, dIdx) => {
+        const dayDests = indices.map((i) => dests[i]);
+        const subDist = sliceSubMatrix(distanceMatrix, indices);
+        const subDur = sliceSubMatrix(durationMatrix, indices);
+        const tsp = solveExactBitmaskTsp({
+          hotel: hotelInfo,
+          destinations: dayDests,
+          distanceMatrix: subDist,
+          durationMatrix: subDur,
+          objective: "distance"
+        });
+        return {
+          dayNumber: dIdx + 1,
+          ...tsp
+        };
       });
+
+      const totalDistanceMeters = dayRoutes.reduce((acc, r) => acc + (r.totalDistanceMeters || 0), 0);
+      const totalDurationSeconds = dayRoutes.reduce((acc, r) => acc + (r.totalDurationSeconds || 0), 0);
+      const totalDistanceKm = Number((totalDistanceMeters / 1000).toFixed(2));
+      const totalDurationMins = Math.round(totalDurationSeconds / 60);
+
+      const combinedOrdered = dayRoutes.flatMap((r) => r.orderedDestinations || []);
+      const combinedLegs = dayRoutes.flatMap((r) => r.legs || []);
+
+      const tspResult = {
+        orderedDestinations: combinedOrdered,
+        legs: combinedLegs,
+        dayRoutes,
+        totalDistanceMeters,
+        totalDurationSeconds,
+        totalDistanceKm,
+        totalDurationMins
+      };
 
       return {
         optimizedRoute: tspResult,
-        totalDistance: tspResult.totalDistanceMeters,
-        totalDuration: tspResult.totalDurationSeconds,
+        totalDistance: totalDistanceMeters,
+        totalDuration: totalDurationSeconds,
         stage: "OPTIMIZING_ITINERARY"
       };
     } catch (err) {
@@ -968,44 +1076,81 @@ export function buildDestinationPlanningGraph({
   async function returnItineraryNode(state, runnableConfig) {
     try {
       const tsp = state.optimizedRoute || {};
-      const ordered = tsp.orderedDestinations || [];
-      const legs = tsp.legs || [];
+      const dayRoutes =
+        Array.isArray(tsp.dayRoutes) && tsp.dayRoutes.length > 0
+          ? tsp.dayRoutes
+          : [
+              {
+                dayNumber: 1,
+                orderedDestinations: tsp.orderedDestinations || [],
+                legs: tsp.legs || [],
+                totalDistanceMeters: tsp.totalDistanceMeters || 0,
+                totalDurationSeconds: tsp.totalDurationSeconds || 0,
+                totalDistanceKm: tsp.totalDistanceKm || 0,
+                totalDurationMins: tsp.totalDurationMins || 0
+              }
+            ];
 
-      const dayStops = ordered.map((dest, idx) => {
-        const outboundLeg = legs[idx];
-        const toNextLeg = legs[idx + 1];
+      const mapStopsForDay = (ordered = [], legs = []) =>
+        ordered.map((dest, idx) => {
+          const outboundLeg = legs[idx];
+          const toNextLeg = legs[idx + 1];
+          return {
+            visitOrder: dest.visitOrder,
+            id: dest.id,
+            xid: dest.xid || null,
+            name: dest.name,
+            title: dest.name,
+            description: dest.description,
+            category: dest.category,
+            kind: dest.category?.toLowerCase() || "sight",
+            image: dest.image || null,
+            rating: dest.rating,
+            latitude: dest.latitude,
+            longitude: dest.longitude,
+            lat: dest.latitude,
+            lng: dest.longitude,
+            arrivalFrom: outboundLeg?.from,
+            travelFromPrevious: outboundLeg
+              ? {
+                  mode: "Drive",
+                  distanceMeters: outboundLeg.distanceMeters,
+                  distanceKm: outboundLeg.distanceKm,
+                  durationSeconds: outboundLeg.durationSeconds,
+                  minutes: outboundLeg.durationMins
+                }
+              : null,
+            travelToNext: toNextLeg
+              ? {
+                  mode: "Drive",
+                  km: toNextLeg.distanceKm,
+                  minutes: toNextLeg.durationMins
+                }
+              : null
+          };
+        });
+
+      const formatDayDate = (offset) => {
+        if (!state.departureDate) return `Day ${offset + 1}`;
+        const d = new Date(`${state.departureDate}T00:00:00Z`);
+        if (Number.isNaN(d.getTime())) return `Day ${offset + 1}`;
+        d.setUTCDate(d.getUTCDate() + offset);
+        return d.toISOString().split("T")[0];
+      };
+
+      const days = dayRoutes.map((route, idx) => {
+        const ordered = route.orderedDestinations || [];
+        const legs = route.legs || [];
         return {
-          visitOrder: dest.visitOrder,
-          id: dest.id,
-          xid: dest.xid || null,
-          name: dest.name,
-          title: dest.name,
-          description: dest.description,
-          category: dest.category,
-          kind: dest.category?.toLowerCase() || "sight",
-          image: dest.image || null,
-          rating: dest.rating,
-          latitude: dest.latitude,
-          longitude: dest.longitude,
-          lat: dest.latitude,
-          lng: dest.longitude,
-          arrivalFrom: outboundLeg?.from,
-          travelFromPrevious: outboundLeg
-            ? {
-                mode: "Drive",
-                distanceMeters: outboundLeg.distanceMeters,
-                distanceKm: outboundLeg.distanceKm,
-                durationSeconds: outboundLeg.durationSeconds,
-                minutes: outboundLeg.durationMins
-              }
-            : null,
-          travelToNext: toNextLeg
-            ? {
-                mode: "Drive",
-                km: toNextLeg.distanceKm,
-                minutes: toNextLeg.durationMins
-              }
-            : null
+          day: idx + 1,
+          dayNumber: idx + 1,
+          date: formatDayDate(idx),
+          title: `${state.selectedCity}: Day ${idx + 1} · ${state.travelPreferences?.travelTheme || "Curated Loop"}`,
+          summary: `Round-trip loop starting & ending at ${state.selectedHotel.name} (${route.totalDistanceKm} km · ${route.totalDurationMins} mins driving)`,
+          totalDistanceKm: route.totalDistanceKm,
+          totalDurationMins: route.totalDurationMins,
+          legs,
+          stops: mapStopsForDay(ordered, legs)
         };
       });
 
@@ -1020,29 +1165,32 @@ export function buildDestinationPlanningGraph({
           longitude: state.hotelCoordinates.longitude,
           pricePerNightInr: state.selectedHotel.pricePerNightInr || state.selectedHotel.pricePerNight
         },
-        days: [
-          {
-            day: 1,
-            dayNumber: 1,
-            date: state.departureDate || "Day 1",
-            title: `${state.selectedCity}: ${state.travelPreferences?.travelTheme || "Optimized Loop"}`,
-            summary: `Exact Bitmask TSP loop starting & ending at ${state.selectedHotel.name} (${tsp.totalDistanceKm} km · ${tsp.totalDurationMins} mins driving)`,
-            stops: dayStops
-          }
-        ]
+        days
       };
 
-      const fallbackSummary = `Your optimized ${state.selectedCity} itinerary starts and ends at ${state.selectedHotel.name}, visiting ${ordered.map((d) => d.name).join(" → ")} across ${tsp.totalDistanceKm} km (${tsp.totalDurationMins} mins total driving).`;
+      const daySummariesText = days
+        .map(
+          (d) =>
+            `Day ${d.dayNumber}: ${d.stops.map((s) => s.name).join(" → ")} (${d.totalDistanceKm} km, ${d.totalDurationMins} mins)`
+        )
+        .join(" | ");
+
+      const fallbackSummary = `Your ${days.length}-day ${state.selectedCity} itinerary starts and ends at ${state.selectedHotel.name}: ${daySummariesText}.`;
 
       const systemPrompt =
-        "You are Yatra AI. Write a concise, helpful 3-4 sentence summary of this finalized hotel-to-hotel TSP itinerary using ONLY the exact hotel name, ordered stop names, distance (km), and driving duration provided. Do not invent prices or extra places.";
+        "You are Yatra AI. Write a concise, helpful 3-4 sentence summary of this finalized round-trip sightseeing itinerary using ONLY the exact hotel name, per-day ordered stop names, distances (km), and driving durations provided. Do not invent prices or extra places, and do not mention internal algorithms or tools.";
       const userPrompt = JSON.stringify({
         city: state.selectedCity,
         hotel: state.selectedHotel.name,
-        orderedStops: ordered.map((d) => d.name),
+        totalDays: days.length,
+        days: days.map((d) => ({
+          day: d.dayNumber,
+          stops: d.stops.map((s) => s.name),
+          distanceKm: d.totalDistanceKm,
+          durationMins: d.totalDurationMins
+        })),
         totalDistanceKm: tsp.totalDistanceKm,
-        totalDurationMins: tsp.totalDurationMins,
-        legs: legs.map((l) => `${l.from} -> ${l.to} (${l.distanceKm} km, ${l.durationMins} mins)`)
+        totalDurationMins: tsp.totalDurationMins
       });
 
       const summary = await streamLlmNarrative(

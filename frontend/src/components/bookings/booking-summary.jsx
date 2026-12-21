@@ -273,7 +273,7 @@ export function BookingSummary() {
                     {activeHotel.rating || activeHotel.starRating ? ` · ★ ${activeHotel.rating || activeHotel.starRating}` : ''}
                   </p>
                   <div className="mt-4 flex flex-col gap-3 border-t pt-4">
-                    <Stepper label="Nights" value={nights} onChange={setNights} min={1} max={14} />
+                    <Stepper label="Nights" value={nights} onChange={setNights} min={1} max={2} />
                     <Stepper label="Travellers" value={travellers} onChange={setTravellers} min={1} max={6} />
                   </div>
                 </div>
@@ -295,7 +295,6 @@ export function BookingSummary() {
           <section className="rounded-3xl border bg-card p-5 shadow-soft" aria-labelledby="pay-h">
             <div className="flex items-center justify-between">
               <h2 id="pay-h" className="font-semibold">Payment method</h2>
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Razorpay Verified 256-bit Encryption</span>
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Payment method">
               {paymentMethods.map(({ id, label, icon: Icon, desc }) => (

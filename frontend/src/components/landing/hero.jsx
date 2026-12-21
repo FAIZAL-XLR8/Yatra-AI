@@ -129,17 +129,15 @@ export function Hero() {
             {/* 4 Spotlight Cards matching Reference Image 2 */}
             <div className="hero-reveal grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
               {HERO_SPOTLIGHTS.map((item) => (
-                <button
+                <div
                   key={item.city}
-                  type="button"
-                  onClick={() => navigate(`/planner?q=${encodeURIComponent(item.prompt)}`)}
-                  className="group relative aspect-[4/4.3] overflow-hidden rounded-2xl border border-white/15 bg-[#0d222d] text-left shadow-lift transition-transform duration-300 hover:-translate-y-1.5 cursor-pointer"
+                  className="relative aspect-[4/4.3] overflow-hidden rounded-2xl border border-white/15 bg-[#0d222d] text-left shadow-lift"
                 >
                   <img
                     src={item.image}
                     alt={item.city}
                     loading="eager"
-                    className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                    className="h-full w-full object-cover"
                   />
                   <div
                     className="absolute inset-0"
@@ -156,7 +154,7 @@ export function Hero() {
                       {item.subtitle}
                     </p>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
 

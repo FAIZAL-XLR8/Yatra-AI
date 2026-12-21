@@ -199,7 +199,7 @@ export function AboutIndiaSection() {
     { icon: Compass, label: 'Curated\nItineraries' },
     { icon: TrainFront, label: 'Live Flights\n& IRCTC' },
     { icon: ShieldCheck, label: 'Safe &\nVerified' },
-    { icon: HeartHandshake, label: 'Zero-Backtrack\nRouting' },
+    { icon: HeartHandshake, label: 'Seamless\nRouting' },
   ]
 
   const indiaPillars = [
@@ -243,9 +243,9 @@ export function AboutIndiaSection() {
             </h2>
             <p className="mt-5 max-w-xl text-sm sm:text-base leading-relaxed text-[#5c544b]">
               India is not just a destination, it is an emotion. Our AI journey engine brings together royal
-              heritage, sacred ghats, tranquil backwaters, and alpine passes — powered by real-time
-              Aviationstack &amp; Amadeus flights, live IRCTC train fares, fresh stays, and Neo4j + OSRM
-              zero-backtracking routes crafted effortlessly for curious travellers.
+              heritage, sacred ghats, tranquil backwaters, and alpine passes — powered by live
+              flights, Indian Railways fares, curated stays, and smart, seamless
+              routes crafted effortlessly for curious travellers.
             </p>
 
             {/* 4 Horizontal Feature Pills matching Reference Image 2 */}
@@ -299,7 +299,7 @@ export function AboutIndiaSection() {
                 className="aspect-square w-full rounded-2xl object-cover"
               />
               <div className="mt-3 flex items-center justify-between px-2 pb-1 text-xs text-[#686056]">
-                <span className="font-medium">Interactive Neo4j City Graphs</span>
+                <span className="font-medium">Curated City Discovery</span>
                 <button
                   type="button"
                   onClick={() => navigate('/planner')}
@@ -439,8 +439,8 @@ export function MidnightJourneySection() {
 
             <p className="mt-5 max-w-md text-sm leading-relaxed text-[#cfd9de]">
               From royal sandstone palaces to sacred ghats, peaceful backwaters to snow-capped Himalayan
-              peaks — watch Yatra AI optimize multi-city travel with live transport and zero-backtracking
-              OSRM routes.
+              peaks — watch Yatra AI coordinate multi-city travel with live transport and effortless
+              daily routes.
             </p>
 
             <div className="mt-8">
@@ -526,8 +526,8 @@ export function WhatsIncludedSection() {
   const included = [
     {
       icon: Users,
-      title: 'LangGraph Concierge',
-      desc: 'Intelligent multi-agent assistant querying live travel APIs with zero fake fares.',
+      title: 'AI Travel Concierge',
+      desc: 'Intelligent assistant searching live travel options with real-time fares and availability.',
     },
     {
       icon: BedDouble,
@@ -541,8 +541,8 @@ export function WhatsIncludedSection() {
     },
     {
       icon: Route,
-      title: 'Neo4j TSP Routes',
-      desc: 'Zero-backtracking day loops computed via OSRM real road distance matrices.',
+      title: 'Smart Day Routes',
+      desc: 'Effortless day-by-day sightseeing loops planned around real road distances and drive times.',
     },
   ]
 
@@ -629,7 +629,7 @@ export function DuskInquirySection() {
             Ready to<br />Explore India?
           </h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-[#cfd9de]">
-            Tell us your starting city, destination, and travel style — our LangGraph engine will pull
+            Tell us your starting city, destination, and travel style — our AI concierge will gather
             live flights, IRCTC trains, stays, and an optimized day-by-day route instantly.
           </p>
         </RevealBlock>

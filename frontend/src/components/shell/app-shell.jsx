@@ -16,7 +16,7 @@ import {
 import { Logo } from '../logo'
 import { useTrip } from '../../context/TripContext'
 import { useAuth } from '../../context/AuthContext'
-import { cn } from '../../lib/utils'
+import { cn, formatTripStatusLabel } from '../../lib/utils'
 
 const nav = [
   { href: '/planner', label: 'AI Planner', icon: Plus },
@@ -90,7 +90,7 @@ function SidebarContent({ collapsed, onNavigate }) {
               Current Session
             </span>
             <span className="mt-0.5 block truncate text-xs font-semibold text-primary">
-              Status: {currentTrip.workflowStatus || 'INPUT_VALIDATED'}
+              {formatTripStatusLabel(currentTrip.workflowStatus)}
             </span>
           </div>
         )}

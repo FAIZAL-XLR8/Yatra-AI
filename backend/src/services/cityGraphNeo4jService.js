@@ -2,10 +2,10 @@ import { getNeo4jSession } from "../config/neo4j.js";
 import { normalizeCityName, normalizeCityId } from "../utils/cityNormalizer.js";
 import { isValidCoordinate } from "./osrmService.js";
 
-const GRAPH_VERSION = "v5";
+const GRAPH_VERSION = "v6";
 
 /**
- * Checks Neo4j for an existing PERMANENT City -> >=5 Destination graph
+ * Checks Neo4j for an existing PERMANENT City -> >=8 Destination graph
  * and cached Destination -> Destination ROAD_DISTANCE relationships.
  * Permanent graphs never contain Hotel nodes.
  */
@@ -36,6 +36,7 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
               c.graphVersion AS graphVersion, c.updatedAt AS updatedAt,
               collect(CASE WHEN d IS NOT NULL THEN {
                 id: d.id,
+                xid: d.xid,
                 name: d.name,
                 description: d.description,
                 latitude: d.latitude,
@@ -74,7 +75,7 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
       rating: d.rating !== undefined && d.rating !== null ? Number(d.rating) : null
     }));
 
-    if (validDestinations.length < 5) {
+    if (validDestinations.length < 8) {
       return {
         exists: false,
         cityId,
@@ -86,8 +87,8 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
       };
     }
 
-    const top5 = validDestinations.slice(0, 5);
-    const top5Ids = new Set(top5.map((d) => d.id));
+    const topN = validDestinations.slice(0, 8);
+    const topIds = new Set(topN.map((d) => d.id));
 
     // Retrieve cached Destination -> Destination road distances
     const edgeRes = await session.run(
@@ -112,8 +113,8 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
       }))
       .filter(
         (e) =>
-          top5Ids.has(e.fromId) &&
-          top5Ids.has(e.toId) &&
+          topIds.has(e.fromId) &&
+          topIds.has(e.toId) &&
           Number.isFinite(e.distanceMeters) &&
           Number.isFinite(e.durationSeconds)
       );
@@ -130,7 +131,7 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
         graphVersion: record.get("graphVersion"),
         updatedAt: record.get("updatedAt")
       },
-      destinations: top5,
+      destinations: topN,
       edges
     };
   } finally {
@@ -139,7 +140,7 @@ export async function checkCityGraphInNeo4j(city, { sessionFactory = getNeo4jSes
 }
 
 /**
- * Saves or updates the PERMANENT City -> 5 Destinations Neo4j graph
+ * Saves or updates the PERMANENT City -> 8 Destinations Neo4j graph
  * along with Destination -> Destination OSRM road distances & durations.
  * Strictly NEVER stores any Hotel nodes or hotel relationships.
  */
@@ -155,8 +156,9 @@ export async function saveInitialCityGraphInNeo4j(
   }
 
   const now = new Date().toISOString();
-  const rankedDestinations = destinations.slice(0, 5).map((d, idx) => ({
+  const rankedDestinations = destinations.slice(0, 8).map((d, idx) => ({
     ...d,
+    xid: d.xid || null,
     city: canonicalCity,
     latitude: Number(d.latitude),
     longitude: Number(d.longitude),
@@ -188,6 +190,7 @@ export async function saveInitialCityGraphInNeo4j(
        UNWIND $destinations AS d
        MERGE (dest:Destination { id: d.id })
        SET dest.name = d.name,
+           dest.xid = d.xid,
            dest.description = d.description,
            dest.latitude = d.latitude,
            dest.longitude = d.longitude,
@@ -266,7 +269,7 @@ export async function createTemporaryHotelGraphInNeo4j(
   const baseHotelId = String(hotel.hotelId || hotel.id || `hotel_${normalizeCityId(hotel.name)}`);
   const tempHotelId = `${planningSessionId}::${baseHotelId}`;
 
-  const tempDestinations = destinations.slice(0, 5).map((d, idx) => ({
+  const tempDestinations = destinations.slice(0, 8).map((d, idx) => ({
     tempId: `${planningSessionId}::${d.id}`,
     id: d.id,
     name: d.name,

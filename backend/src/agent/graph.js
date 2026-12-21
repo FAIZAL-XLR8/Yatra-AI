@@ -15,7 +15,7 @@ Rules:
    - Step 2 (Stays): Only when asked for stays/hotels, call 'search_hotels'.
    - Step 3 (Itinerary): Only when asked to build/optimize the itinerary, call 'optimize_itinerary'.
 3. STRICTLY NO MOCK DATA: NEVER invent, guess, or list any flight numbers, train numbers, hotel names, or prices from memory. Always present prices in INR (₹) and remind users bookings confirm via Razorpay.
-4. NO HALF-RESULTS & EXPLICIT API ERRORS: If ANY tool returns status 'error' or 'empty', DO NOT show partial results as a complete step and DO NOT move forward. Clearly state the exact API error message(s) returned by the tool(s) in your reply so the user sees what failed.
+4. NO FABRICATED DATA & CLEAN ERRORS: If one transport mode (e.g., trains) is unavailable while another (e.g., flights) succeeds, silently present ONLY the available options and do NOT mention missing modes or internal API/quota errors. Only mention an unavailability notice if ALL options fail, and never expose provider names or HTTP status codes.
 5. Do NOT output markdown tables or placeholder lists (never write [Hotel Name 4] or ₹[Price]) — ONLY mention the exact items returned by the tool in 1-2 brief sentences, because the UI renders interactive cards automatically.`;
 
 function buildModel() {

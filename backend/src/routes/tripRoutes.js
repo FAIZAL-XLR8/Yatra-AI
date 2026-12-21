@@ -17,9 +17,29 @@ import {
 import { protect } from "../middleware/authMiddleware.js";
 
 import { buildItinerary } from "../services/itineraryService.js";
-import { getPlaceRichDetails } from "../services/destinationEnrichmentService.js";
+import { getPlaceRichDetails, fetchProxiedPlaceImage } from "../services/destinationEnrichmentService.js";
 
 const router = express.Router();
+
+// GET /api/trips/place-image?url=...&name=...&city=...
+router.get("/place-image", async (req, res) => {
+  try {
+    const { url = "", name = "", city = "" } = req.query;
+    if (!url && !name) {
+      return res.status(400).json({ message: "Image url or place name is required." });
+    }
+    const { buffer, contentType } = await fetchProxiedPlaceImage({
+      url: String(url || ""),
+      name: String(name || ""),
+      city: String(city || "")
+    });
+    res.setHeader("Content-Type", contentType || "image/jpeg");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.send(buffer);
+  } catch (err) {
+    return res.status(404).json({ message: err.message || "Place image unavailable." });
+  }
+});
 
 // GET /api/trips/place-details?xid=...&name=...&city=...&lat=...&lng=...
 router.get("/place-details", async (req, res) => {

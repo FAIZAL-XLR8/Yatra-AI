@@ -209,7 +209,7 @@ export default function TripWorkflowPage() {
                 {activeTripId ? `${origin} → ${destination} Journey` : "Plan a New Journey"}
               </h1>
               <p className="text-xs text-[#71717a] mt-1">
-                {activeTripId ? `Trip ID: ${activeTripId} · State: ${workflowStatus}` : "Real flight & train data, verified stays, and Neo4j route optimization."}
+                {activeTripId ? `Trip ID: ${activeTripId} · Status: ${workflowStatus}` : "Real flight & train data, verified stays, and smart route optimization."}
               </p>
             </div>
 
@@ -382,7 +382,7 @@ export default function TripWorkflowPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-[#18181b]">Phase 1 &amp; 2: Transport Search &amp; Selection</h2>
-                  <p className="text-xs text-[#71717a]">Live flights via Amadeus API and Indian Railways trains via IRCTC.</p>
+                  <p className="text-xs text-[#71717a]">Live commercial flights and Indian Railways train schedules.</p>
                 </div>
 
                 <button
@@ -501,7 +501,7 @@ export default function TripWorkflowPage() {
                   <div className="py-6 text-center text-xs text-slate-500 bg-slate-50 rounded-2xl p-4 border border-dashed border-slate-200">
                     <p className="font-semibold text-slate-700">No live train schedules returned for this station pair / date.</p>
                     <p className="mt-1 text-slate-400">
-                      Note: RapidAPI IRCTC Basic free tier has a monthly request quota. If exceeded on RapidAPI, update your <code className="bg-white px-1.5 py-0.5 rounded border border-slate-200 font-mono text-[11px]">RAPID_API_KEY</code> in backend/.env.
+                      Live train schedules are temporarily unavailable for this route or date.
                     </p>
                   </div>
                 )}
@@ -517,7 +517,7 @@ export default function TripWorkflowPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-bold text-[#18181b]">Phase 3A &amp; 4: Hotel Discovery &amp; Selection</h2>
-                  <p className="text-xs text-[#71717a]">Amadeus &amp; OpenStreetMap verified hotels. Optionally filter near a landmark.</p>
+                  <p className="text-xs text-[#71717a]">Verified stays. Optionally filter near a landmark.</p>
                 </div>
 
                 {/* Landmark filter controls */}
@@ -679,8 +679,8 @@ export default function TripWorkflowPage() {
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-lg font-bold text-[#18181b]">Phase 6 &amp; 7: Neo4j Zero-Backtracking Optimization</h2>
-                  <p className="text-xs text-[#71717a]">Parameterized Cypher traversal with OSRM driving matrix.</p>
+                  <h2 className="text-lg font-bold text-[#18181b]">Day-by-Day Route Optimization</h2>
+                  <p className="text-xs text-[#71717a]">Smart sightseeing sequence based on real driving times.</p>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -699,7 +699,7 @@ export default function TripWorkflowPage() {
                     disabled={loading}
                     className="rounded-full bg-[#18181b] px-4 py-2 text-xs font-semibold text-white hover:bg-[#27272a]"
                   >
-                    {loading ? "Optimizing…" : "Run Cypher Optimizer"}
+                    {loading ? "Optimizing…" : "Optimize Itinerary"}
                   </button>
                 </div>
               </div>
@@ -709,7 +709,7 @@ export default function TripWorkflowPage() {
                   <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 flex items-center justify-between text-xs text-emerald-900">
                     <span className="flex items-center gap-2 font-medium">
                       <CheckCircle2 className="size-4 text-emerald-700" />
-                      Zero-Backtracking Itinerary Finalized ({itinerary.totalDays} Days · Mode: {itinerary.mode})
+                      Itinerary Finalized ({itinerary.totalDays} Days)
                     </span>
                     <Link to="/itinerary" className="font-semibold underline">
                       View in Timeline Itinerary Viewer →
@@ -741,7 +741,7 @@ export default function TripWorkflowPage() {
                 </div>
               ) : (
                 <div className="rounded-3xl border border-[#e8e2d5] bg-white p-8 text-center text-xs text-[#71717a]">
-                  Click &quot;Run Cypher Optimizer&quot; to calculate the spatial route.
+                  Click &quot;Optimize Itinerary&quot; to calculate your daily route.
                 </div>
               )}
             </div>

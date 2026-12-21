@@ -104,10 +104,10 @@ export async function startDestinationPlan(req, res) {
       departureDate,
       returnDate = null,
       passengers = 1,
-      nights = 3,
-      durationDays = 3,
+      nights = 1,
+      durationDays = 1,
       travelPreferences = {},
-      numberOfDestinations = 5,
+      numberOfDestinations = 8,
       travelTheme = "Heritage and Forts",
       tripId = null,
       threadId = null,
@@ -136,9 +136,9 @@ export async function startDestinationPlan(req, res) {
         departureDate: validated.departureDate,
         returnDate,
         passengers: validated.passengers,
-        nights: Number(nights || durationDays || 3) || 3,
+        nights: Math.min(2, Math.max(1, Number(nights || durationDays || 1) || 1)),
         travelPreferences: {
-          numberOfDestinations: Number(travelPreferences.numberOfDestinations || numberOfDestinations) || 5,
+          numberOfDestinations: Math.min(8, Math.max(5, Number(travelPreferences.numberOfDestinations || numberOfDestinations) || 8)),
           travelTheme: travelPreferences.travelTheme || travelPreferences.travelStyle || travelTheme,
           budgetTier: travelPreferences.budgetTier || "mid-range"
         }
@@ -206,7 +206,7 @@ export async function resumeDestinationPlan(req, res) {
     const snapshot = await app.getState(configObj);
     if (!snapshot || !snapshot.values || !snapshot.values.selectedCity) {
       return res.status(404).json({
-        message: `No active InMemorySaver checkpoint found for threadId "${threadId}". Start a new plan first.`
+        message: `Your planning session expired or was not found. Please start a new plan.`
       });
     }
 

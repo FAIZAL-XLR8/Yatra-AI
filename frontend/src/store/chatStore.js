@@ -53,7 +53,7 @@ export const useChatStore = create((set, get) => ({
       const errMsg = {
         id: `agent_err_${Date.now()}`,
         role: "agent",
-        content: `Error communicating with AI agent: ${err.message || "Please check your network and backend GROQ_API_KEY."}`,
+        content: `Error communicating with AI assistant: ${err.message || "Please try again in a moment."}`,
         toolsUsed: [],
       };
       set((state) => ({

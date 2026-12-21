@@ -47,7 +47,7 @@ export function TripIntakeForm({ onSubmit, busy = false }) {
   const [origin, setOrigin] = useState('Delhi')
   const [destination, setDestination] = useState('Jaipur')
   const [departureDate, setDepartureDate] = useState(defaultDateStr)
-  const [durationDays, setDurationDays] = useState(3)
+  const [durationDays, setDurationDays] = useState(1)
   const [passengers, setPassengers] = useState(2)
   const [budgetTier, setBudgetTier] = useState('mid-range')
   const [travelStyle, setTravelStyle] = useState('Heritage & Forts')
@@ -194,7 +194,7 @@ export function TripIntakeForm({ onSubmit, busy = false }) {
                 Duration (Days)
               </label>
               <div className="flex gap-2">
-                {[2, 3, 4, 5, 7].map((days) => (
+                {[1, 2].map((days) => (
                   <button
                     key={days}
                     type="button"

@@ -133,8 +133,8 @@ export const destinations = [
 export const suggestedPrompts = [
   {
     title: '3-day royal heritage in Jaipur',
-    subtitle: 'Forts, palaces, and zero-backtracking routes for 2',
-    prompt: 'Plan a 3-day royal itinerary in Jaipur covering Amber Fort, City Palace, Hawa Mahal, and local markets without any backtracking.',
+    subtitle: 'Forts, palaces, and seamless routes for 2',
+    prompt: 'Plan a 3-day royal itinerary in Jaipur covering Amber Fort, City Palace, Hawa Mahal, and local markets with a smooth route.',
   },
   {
     title: 'Delhi to Goa weekend getaway',
@@ -239,7 +239,7 @@ export const itinerary = [
   {
     day: 2,
     date: 'Fri, 16 Dec',
-    title: 'Royal Hilltop Forts & Zero-Backtracking Aravali Loop',
+    title: 'Royal Hilltop Forts & Aravali Loop',
     summary: 'Early morning Amer Fort, the world-record Jaivana Cannon, and sunset at Nahargarh.',
     stops: [
       {

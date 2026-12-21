@@ -16,7 +16,6 @@ import {
   Loader2,
   MapPin,
   Route,
-  Sparkles,
   Tag,
   TrainFront,
   Trash2,
@@ -27,7 +26,7 @@ import { TravelMap } from '@/components/map/travel-map'
 import { useTrip } from '@/context/TripContext'
 import { tripApi } from '@/services/api'
 import { EASE_EDITORIAL } from '@/lib/motion'
-import { cn, fixWikimediaThumbUrl, getWikimediaOriginalUrl } from '@/lib/utils'
+import { cn, fixWikimediaThumbUrl, getProxiedPlaceImageUrl, getWikimediaOriginalUrl } from '@/lib/utils'
 
 const kindIcon = { sight: Landmark, food: Utensils, stay: BedDouble, transit: TrainFront }
 const modeIcon = { Walk: Footprints, Train: TrainFront, Taxi: Car, Bus: Bus, Drive: Car }
@@ -48,6 +47,8 @@ function buildGoogleMapsUrl(stop, details, city) {
   return null
 }
 
+const DEFAULT_STOP_TIMES = ['09:00 AM', '11:30 AM', '02:00 PM', '04:30 PM', '06:30 PM']
+
 function formatTripDays(trip) {
   if (!trip?.itinerary?.days || trip.itinerary.days.length === 0) {
     return []
@@ -56,14 +57,17 @@ function formatTripDays(trip) {
     day: d.dayNumber || idx + 1,
     date: d.date || `Day ${idx + 1}`,
     title: d.theme || d.title || `Day ${idx + 1} Exploration`,
-    summary: d.summary || `${d.stops?.length || 0} curated zero-backtracking stops`,
+    summary: d.summary || `${d.stops?.length || 0} curated stops`,
+    legs: Array.isArray(d.legs) ? d.legs : [],
+    totalDistanceKm: d.totalDistanceKm !== undefined ? Number(d.totalDistanceKm) : undefined,
+    totalDurationMins: d.totalDurationMins !== undefined ? Number(d.totalDurationMins) : undefined,
     stops: (d.stops || []).map((s, sIdx) => ({
       xid: s.xid || null,
-      time: s.time || (sIdx === 0 ? '09:00 AM' : sIdx === 1 ? '01:00 PM' : '04:30 PM'),
+      time: s.time || DEFAULT_STOP_TIMES[sIdx] || '04:30 PM',
       title: s.name || s.title,
       kind: s.kind || s.category?.toLowerCase() || 'sight',
       duration: s.duration || `${s.visitDurationMins || 60}m`,
-      description: s.description || s.narrative || 'Iconic attraction optimized by spatial graph.',
+      description: s.description || s.narrative || 'Curated attraction included in your daily route.',
       image: fixWikimediaThumbUrl(s.image) || null,
       lat: Number(s.lat ?? s.latitude ?? 0),
       lng: Number(s.lng ?? s.longitude ?? 0),
@@ -81,11 +85,10 @@ function formatTripDays(trip) {
 }
 
 export function ItineraryPlanner() {
-  const { currentTrip, optimizeItinerary, loading: tripLoading } = useTrip()
+  const { currentTrip, loading: tripLoading } = useTrip()
   const [days, setDays] = useState(() => formatTripDays(currentTrip))
   const [dayIndex, setDayIndex] = useState(0)
   const [activeId, setActiveId] = useState(null)
-  const [isOptimizing, setIsOptimizing] = useState(false)
   const [selectedStop, setSelectedStop] = useState(null)
   const [placeDetails, setPlaceDetails] = useState(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -133,7 +136,7 @@ export function ItineraryPlanner() {
       }
       setPlaceDetails(fetched)
     } catch (err) {
-      setDetailsError(err.response?.data?.message || err.message || 'Could not load extra OpenTripMap details.')
+      setDetailsError(err.response?.data?.message || err.message || 'Could not load extra place details.')
     } finally {
       setDetailsLoading(false)
     }
@@ -193,11 +196,17 @@ export function ItineraryPlanner() {
     return stopPoints
   }, [hotelNode, stopPoints])
 
-  const legs = currentTrip?.itinerary?.legs || []
+  const legs = day?.legs?.length ? day.legs : currentTrip?.itinerary?.legs || []
   const outboundHotelLeg = legs[0]?.fromType === 'HOTEL' ? legs[0] : null
   const returnHotelLeg = legs[legs.length - 1]?.toType === 'HOTEL' ? legs[legs.length - 1] : null
 
   const totals = useMemo(() => {
+    if (day?.totalDistanceKm !== undefined) {
+      return {
+        km: Number(day.totalDistanceKm || 0),
+        minutes: Number(day.totalDurationMins || 0),
+      }
+    }
     if (currentTrip?.itinerary?.totalDistanceKm !== undefined) {
       return {
         km: Number(currentTrip.itinerary.totalDistanceKm || 0),
@@ -223,17 +232,6 @@ export function ItineraryPlanner() {
       return next
     })
 
-  const handleRunOptimizer = async () => {
-    setIsOptimizing(true)
-    try {
-      await optimizeItinerary?.()
-    } catch (err) {
-      console.error('Optimizer run failed:', err)
-    } finally {
-      setIsOptimizing(false)
-    }
-  }
-
   const googleMapsUrl = selectedStop ? buildGoogleMapsUrl(selectedStop, placeDetails, activeCity) : null
 
   if (!days.length) {
@@ -253,7 +251,7 @@ export function ItineraryPlanner() {
           </span>
           <h2 className="mt-4 font-serif text-3xl font-medium text-[#1b1917]">No itinerary generated yet</h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-            Plan a destination in the AI Planner to generate your zero-backtracking day-by-day route, live map, and OpenTripMap place details.
+            Plan a destination in the AI Planner to generate your day-by-day route, live map, and detailed landmark guides.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Link to="/planner" className="btn-gold inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xs font-semibold">
@@ -276,27 +274,16 @@ export function ItineraryPlanner() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium text-primary">
               {currentTrip?.tripSpec?.destination || currentTrip?.itinerary?.city || currentTrip?.destination || 'Jaipur'} ·{' '}
-              {currentTrip?.tripSpec?.departureDate || currentTrip?.startDate || 'Winter 2026'} · Zero-backtracking
+              {currentTrip?.tripSpec?.departureDate || currentTrip?.startDate || 'Winter 2026'}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleRunOptimizer}
-                disabled={isOptimizing}
-                className="flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-50"
-              >
-                <Sparkles className="size-3.5" />
-                {isOptimizing ? 'Optimizing with Neo4j…' : 'Re-optimize Route'}
-              </button>
-              <Link
-                to="/bookings"
-                className="btn-gold inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold shadow-soft"
-              >
-                <CreditCard className="size-3.5" />
-                <span>Proceed to Checkout</span>
-                <ArrowRight className="size-3.5" />
-              </Link>
-            </div>
+            <Link
+              to="/bookings"
+              className="btn-gold inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold shadow-soft"
+            >
+              <CreditCard className="size-3.5" />
+              <span>Proceed to Checkout</span>
+              <ArrowRight className="size-3.5" />
+            </Link>
           </div>
           <h1 className="mt-1 font-serif text-4xl text-balance">
             Your {currentTrip?.tripSpec?.destination || currentTrip?.itinerary?.city || currentTrip?.destination || 'Jaipur'} itinerary
@@ -420,17 +407,21 @@ export function ItineraryPlanner() {
                       )}
                     >
                       {stop.image ? (
-                        <div className="relative hidden aspect-square w-24 shrink-0 overflow-hidden rounded-xl border border-[#e4d8c4] bg-[#f7f2ea] text-[#8b6324] sm:flex items-center justify-center">
+                        <div className="relative hidden aspect-square w-24 shrink-0 self-start overflow-hidden rounded-xl border border-[#e4d8c4] bg-[#f7f2ea] text-[#8b6324] sm:flex items-center justify-center">
                           <Icon className="absolute size-6 opacity-60" strokeWidth={1.6} aria-hidden="true" />
                           <img
-                            src={stop.image}
+                            src={getProxiedPlaceImageUrl(stop.image, { name: stop.title, city: activeCity })}
                             alt={stop.title}
-                            referrerPolicy="no-referrer"
                             className="relative z-10 h-full w-full object-cover"
                             onError={(e) => {
                               const img = e.currentTarget
+                              if (!img.dataset.triedDirect) {
+                                img.dataset.triedDirect = '1'
+                                img.src = fixWikimediaThumbUrl(stop.image)
+                                return
+                              }
                               if (!img.dataset.triedOriginal) {
-                                const orig = getWikimediaOriginalUrl(img.src)
+                                const orig = getWikimediaOriginalUrl(stop.image)
                                 if (orig && orig !== img.src) {
                                   img.dataset.triedOriginal = '1'
                                   img.src = orig
@@ -442,7 +433,7 @@ export function ItineraryPlanner() {
                           />
                         </div>
                       ) : (
-                        <div className="hidden aspect-square w-20 shrink-0 items-center justify-center rounded-xl border border-[#e4d8c4] bg-[#f7f2ea] text-[#8b6324] sm:flex">
+                        <div className="hidden aspect-square w-20 shrink-0 self-start items-center justify-center rounded-xl border border-[#e4d8c4] bg-[#f7f2ea] text-[#8b6324] sm:flex">
                           <Icon className="size-6" strokeWidth={1.6} aria-hidden="true" />
                         </div>
                       )}
@@ -493,7 +484,7 @@ export function ItineraryPlanner() {
                         <h3 className="mt-1 font-medium group-hover:text-[#0d2b36]">{stop.title}</h3>
                         <p className="mt-1 text-sm text-pretty text-muted-foreground">{stop.description}</p>
                         <p className="mt-2 text-[11px] font-medium text-[#8b6324] opacity-85 group-hover:underline">
-                          Click for OpenTripMap details →
+                          View place details →
                         </p>
                       </div>
                     </div>
@@ -579,14 +570,23 @@ export function ItineraryPlanner() {
               {(placeDetails?.image || selectedStop.image) && (
                 <div className="relative h-56 w-full overflow-hidden bg-[#efe7da]">
                   <img
-                    src={fixWikimediaThumbUrl(placeDetails?.image || selectedStop.image)}
+                    src={getProxiedPlaceImageUrl(placeDetails?.image || selectedStop.image, {
+                      name: placeDetails?.name || selectedStop.title,
+                      city: activeCity,
+                      wide: true,
+                    })}
                     alt={placeDetails?.name || selectedStop.title}
-                    referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                     onError={(e) => {
                       const img = e.currentTarget
+                      const raw = placeDetails?.image || selectedStop.image
+                      if (!img.dataset.triedDirect) {
+                        img.dataset.triedDirect = '1'
+                        img.src = fixWikimediaThumbUrl(raw)
+                        return
+                      }
                       if (!img.dataset.triedOriginal) {
-                        const orig = getWikimediaOriginalUrl(img.src)
+                        const orig = getWikimediaOriginalUrl(raw)
                         if (orig && orig !== img.src) {
                           img.dataset.triedOriginal = '1'
                           img.src = orig
@@ -635,7 +635,7 @@ export function ItineraryPlanner() {
                     <>
                       <span>·</span>
                       <span className="rounded-full bg-[#0b1e27] px-2 py-0.5 text-[10px] text-[#e6bd72]">
-                        OTM Rank {placeDetails.rate}
+                        Featured Landmark
                       </span>
                     </>
                   )}
@@ -648,7 +648,7 @@ export function ItineraryPlanner() {
                 {detailsLoading ? (
                   <div className="mt-5 flex items-center gap-2.5 rounded-2xl border bg-[#f7f2ea] p-4 text-xs text-muted-foreground">
                     <Loader2 className="size-4 animate-spin text-[#c89b52]" />
-                    <span>Fetching detailed information from OpenTripMap…</span>
+                    <span>Loading place details…</span>
                   </div>
                 ) : detailsError ? (
                   <div className="mt-4 rounded-2xl border border-destructive/25 bg-destructive/5 p-3.5 text-xs text-destructive">
@@ -711,17 +711,6 @@ export function ItineraryPlanner() {
                         <ExternalLink className="size-3" />
                       </a>
                     )}
-                    {placeDetails?.otmUrl && (
-                      <a
-                        href={placeDetails.otmUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium hover:bg-secondary"
-                      >
-                        <span>OpenTripMap</span>
-                        <ExternalLink className="size-3" />
-                      </a>
-                    )}
                     {googleMapsUrl && (
                       <a
                         href={googleMapsUrl}
@@ -734,10 +723,6 @@ export function ItineraryPlanner() {
                       </a>
                     )}
                   </div>
-
-                  <span className="text-[11px] text-muted-foreground">
-                    Source: {placeDetails?.source || 'OpenTripMap'}
-                  </span>
                 </div>
               </div>
             </motion.div>

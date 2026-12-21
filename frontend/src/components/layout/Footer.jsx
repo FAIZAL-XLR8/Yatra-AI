@@ -20,8 +20,8 @@ export default function Footer() {
               </span>
             </Link>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-sm">
-              Your next-generation autonomous travel agency. Powered by live transport APIs,
-              curated accommodations, and graph-optimized, zero-backtracking daily itineraries.
+              Your next-generation AI travel concierge. Powered by live transport schedules,
+              curated accommodations, and seamlessly planned daily itineraries.
             </p>
             <div className="pt-2 flex items-center gap-4 text-xs text-slate-500">
               <span className="flex items-center gap-1.5">

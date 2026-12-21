@@ -111,7 +111,7 @@ export async function searchLiteApiHotels({
     throw new Error(`No hotels found on LiteAPI for "${destination}".`);
   }
 
-  const candidateIds = rawHotels.slice(0, 50).map((h) => h.id).filter(Boolean);
+  const candidateIds = rawHotels.slice(0, 25).map((h) => h.id).filter(Boolean);
 
   // 2. Fetch live INR room rates for those hotel IDs (always fresh, never cached in Neo4j)
   const defaultCheckin = new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0];
@@ -126,21 +126,39 @@ export async function searchLiteApiHotels({
       ? String(checkout)
       : defaultCheckout;
 
-  const ratesRes = await axios.post(
-    "https://api.liteapi.travel/v3.0/hotels/rates",
-    {
-      hotelIds: candidateIds,
-      checkin: checkinDate,
-      checkout: checkoutDate,
-      currency: "INR",
-      guestNationality: "IN",
-      occupancies: [{ adults: Math.max(1, Number(passengers) || 2), children: [] }],
-      roomMapping: true
-    },
-    { headers, timeout: 15000 }
-  );
+  const fetchRatesForIds = async (ids) => {
+    if (!ids.length) return [];
+    const ratesRes = await axios.post(
+      "https://api.liteapi.travel/v3.0/hotels/rates",
+      {
+        hotelIds: ids,
+        checkin: checkinDate,
+        checkout: checkoutDate,
+        currency: "INR",
+        guestNationality: "IN",
+        occupancies: [{ adults: Math.max(1, Number(passengers) || 2), children: [] }],
+        roomMapping: false
+      },
+      { headers, timeout: 15000 }
+    );
+    return ratesRes.data?.data || [];
+  };
 
-  const ratesList = ratesRes.data?.data || [];
+  let ratesList = await fetchRatesForIds(candidateIds);
+
+  // If geo-radius batch returned no available rates, retry using cityName lookup
+  if (ratesList.length === 0 && !landmark) {
+    const cityRes = await axios.get("https://api.liteapi.travel/v3.0/data/hotels", {
+      headers,
+      params: { countryCode: "IN", cityName: resolvedCity, limit: 30 },
+      timeout: 12000
+    });
+    const cityHotels = cityRes.data?.data || [];
+    if (cityHotels.length > 0) {
+      rawHotels = cityHotels;
+      ratesList = await fetchRatesForIds(cityHotels.slice(0, 25).map((h) => h.id).filter(Boolean));
+    }
+  }
   const rateByHotelId = new Map();
 
   for (const r of ratesList) {

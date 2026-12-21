@@ -25,7 +25,7 @@ import { HotelCard } from '@/components/travel/hotel-card'
 import { buttonVariants, Button } from '@/components/ui/button'
 import { downloadTripBillPdf } from '@/lib/generateTripPdf'
 import { destinations as catalogDestinations, inr } from '@/lib/data'
-import { cn, fixWikimediaThumbUrl, getWikimediaOriginalUrl } from '@/lib/utils'
+import { cn, fixWikimediaThumbUrl, getProxiedPlaceImageUrl, getWikimediaOriginalUrl } from '@/lib/utils'
 
 export function ToolLoading({ label }) {
   return (
@@ -183,7 +183,7 @@ export function HotelResults({ hotels = [], city = 'City', onSelect }) {
             </span>
           </div>
           <span className="font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider text-[10px]">
-            Neo4j Linked ✓
+            Confirmed ✓
           </span>
         </div>
       )}
@@ -249,7 +249,7 @@ export function ChatInvoiceCard({ invoice, onPay, isPaying = false }) {
           )}
         </button>
         <p className="flex items-center justify-center gap-1.5 text-[11px] opacity-60 mt-1">
-          <ShieldCheck className="size-3.5" /> 256-bit encrypted · instant confirmation vouchers
+          <ShieldCheck className="size-3.5" /> Secured by Razorpay · instant confirmation vouchers
         </p>
       </div>
     </div>
@@ -307,7 +307,7 @@ export function DestinationGraphCard({ city, existingGraph, initialGraphCreated,
           <div>
             <h3 className="font-serif text-lg font-semibold">Top {destinations.length} Destinations in {city}</h3>
             <p className="text-[11px] text-muted-foreground">
-              Phase 1 Neo4j Knowledge Graph · OSRM Road Network Ready
+              Curated landmarks &amp; driving routes
             </p>
           </div>
         </div>
@@ -319,7 +319,7 @@ export function DestinationGraphCard({ city, existingGraph, initialGraphCreated,
               : 'bg-primary/10 text-primary'
           )}
         >
-          {existingGraph ? '⚡ Reused Existing Neo4j Graph' : initialGraphCreated ? '✓ Initial Neo4j Graph Built' : 'Graph Ready'}
+          {existingGraph ? '✓ Curated Highlights' : initialGraphCreated ? '✓ Landmarks Ready' : 'Highlights Ready'}
         </span>
       </div>
 
@@ -367,7 +367,11 @@ function resolveItineraryHeroImage(destination, previewDays, explicitImage) {
   for (const day of previewDays || []) {
     for (const stop of day?.stops || []) {
       if (stop?.image) {
-        return fixWikimediaThumbUrl(stop.image, { wide: true })
+        return getProxiedPlaceImageUrl(stop.image, {
+          name: stop.title || stop.name || '',
+          city: destination || '',
+          wide: true,
+        })
       }
     }
   }
@@ -390,10 +394,12 @@ export function ItineraryPreview({
   const heroImage = resolveItineraryHeroImage(destination, previewDays, image)
   const showHeroImage = Boolean(heroImage && failedSrc !== heroImage)
 
-  const legs = optimizedRoute?.legs || []
+  const activeDayLegs = activeDay?.legs?.length ? activeDay.legs : optimizedRoute?.legs || []
   const startHotel = optimizedRoute?.startAndEndHotel?.name
-  const totalKm = optimizedRoute?.totalDistanceKm
-  const totalMins = optimizedRoute?.totalDurationMins
+  const totalKm =
+    activeDay?.totalDistanceKm !== undefined ? activeDay.totalDistanceKm : optimizedRoute?.totalDistanceKm
+  const totalMins =
+    activeDay?.totalDurationMins !== undefined ? activeDay.totalDurationMins : optimizedRoute?.totalDurationMins
 
   return (
     <section aria-label="Itinerary preview" className="my-3 overflow-hidden rounded-3xl border bg-card shadow-soft">
@@ -422,7 +428,7 @@ export function ItineraryPreview({
         <div className="absolute right-4 bottom-3 left-4 flex items-end justify-between text-background">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/20 px-2.5 py-0.5 text-[11px] font-semibold text-primary-foreground backdrop-blur-md mb-1">
-              <Sparkles className="size-3" /> Exact Bitmask TSP · OSRM Road Matrix
+              <Sparkles className="size-3" /> Optimized Daily Route
             </span>
             <p className="font-serif text-3xl leading-none">{destination}</p>
           </div>
@@ -442,16 +448,37 @@ export function ItineraryPreview({
         </div>
       </div>
 
+      {previewDays.length > 1 && (
+        <div className="flex gap-1.5 border-b bg-secondary/30 p-2 overflow-x-auto">
+          {previewDays.map((d, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setActiveDayIdx(idx)}
+              className={cn(
+                'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors shrink-0 cursor-pointer',
+                activeDayIdx === idx
+                  ? 'bg-foreground text-background font-semibold shadow-xs'
+                  : 'text-muted-foreground hover:bg-secondary'
+              )}
+            >
+              Day {d.day || idx + 1}
+              {d.stops?.length ? ` (${d.stops.length} stops)` : ''}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Exact TSP Legs Summary if available */}
-      {legs.length > 0 ? (
+      {activeDayLegs.length > 0 ? (
         <div className="p-4">
           {startHotel && (
             <p className="mb-3 text-xs text-muted-foreground">
-              Starts &amp; ends at <strong className="text-foreground">{startHotel}</strong> · {legs.length} OSRM road segments
+              Starts &amp; ends at <strong className="text-foreground">{startHotel}</strong> · {activeDayLegs.length} route segments
             </p>
           )}
           <ol className="divide-y divide-border/60">
-            {legs.map((leg, idx) => (
+            {activeDayLegs.map((leg, idx) => (
               <li key={idx} className="flex items-center justify-between gap-3 py-2 text-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
@@ -469,48 +496,28 @@ export function ItineraryPreview({
           </ol>
         </div>
       ) : (
-        <>
-          <div className="flex gap-1.5 border-b bg-secondary/30 p-2 overflow-x-auto">
-            {previewDays.map((d, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setActiveDayIdx(idx)}
-                className={cn(
-                  'rounded-xl px-3 py-1.5 text-xs font-medium transition-colors shrink-0',
-                  activeDayIdx === idx
-                    ? 'bg-foreground text-background font-semibold shadow-xs'
-                    : 'text-muted-foreground hover:bg-secondary'
+        <div className="p-4">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold">{activeDay.title || `Day ${activeDayIdx + 1} Sights`}</h4>
+            <span className="text-xs text-muted-foreground">
+              {activeDay.stops?.length || 0} curated stops
+            </span>
+          </div>
+
+          <ul className="mt-3 divide-y divide-border/60">
+            {(activeDay.stops || []).map((stop, sIdx) => (
+              <li key={sIdx} className="flex items-center gap-3 py-2 text-xs">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
+                  {sIdx + 1}
+                </span>
+                <span className="font-medium text-foreground">{stop.name || stop.title}</span>
+                {stop.duration && (
+                  <span className="ml-auto text-muted-foreground text-[11px]">{stop.duration}</span>
                 )}
-              >
-                Day {d.day || idx + 1}
-              </button>
+              </li>
             ))}
-          </div>
-
-          <div className="p-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-semibold">{activeDay.title || `Day ${activeDayIdx + 1} Sights`}</h4>
-              <span className="text-xs text-muted-foreground">
-                {activeDay.stops?.length || 0} curated stops
-              </span>
-            </div>
-
-            <ul className="mt-3 divide-y divide-border/60">
-              {(activeDay.stops || []).map((stop, sIdx) => (
-                <li key={sIdx} className="flex items-center gap-3 py-2 text-xs">
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
-                    {sIdx + 1}
-                  </span>
-                  <span className="font-medium text-foreground">{stop.name || stop.title}</span>
-                  {stop.duration && (
-                    <span className="ml-auto text-muted-foreground text-[11px]">{stop.duration}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </>
+          </ul>
+        </div>
       )}
 
       <div className="flex items-center justify-between gap-3 border-t bg-secondary/50 px-4 py-3">
