@@ -6,7 +6,10 @@
   "main": "server.js",
   "scripts": {
     "dev": "nodemon server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test tests/destinationPlanningGraph.test.js",
+    "eval:langsmith": "node tests/langsmithEval.js",
+    "bench:cv": "node tests/benchmarkCv.js"
   },
   "author": "",
   "license": "ISC",
@@ -31,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "langsmith": "^0.16.2",
     "socket.io-client": "^4.8.4"
   }
 }

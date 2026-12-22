@@ -1,0 +1,174 @@
+{
+  "timestamp": "2026-12-22T06:44:54.469Z",
+  "experimentName": "yatra-ai-groq-oss20b-f87b0789",
+  "datasetName": "Yatra-AI-Agent-Eval-v1",
+  "project": "yatra-ai",
+  "totalCases": 10,
+  "toolSelectionAccuracyPct": 100,
+  "guardrailCompliancePct": 100,
+  "executionSuccessPct": 100,
+  "latencyMs": {
+    "avg": 4594,
+    "p50": 3085,
+    "p95": 16050,
+    "min": 1455,
+    "max": 16050
+  },
+  "tokens": {
+    "avgInputTokens": 2774,
+    "avgOutputTokens": 233,
+    "avgTotalTokens": 3007,
+    "sumTotalTokens": 30065
+  },
+  "cases": [
+    {
+      "caseId": "c10_multiturn_context_trim",
+      "category": "memory_context_trimming",
+      "toolsCalled": [
+        "get_current_weather"
+      ],
+      "latencyMs": 5136,
+      "inputTokens": 2365,
+      "outputTokens": 93,
+      "totalTokens": 2458,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c09_no_fabricated_flights",
+      "category": "guardrail_no_hallucination",
+      "toolsCalled": [
+        "search_flights"
+      ],
+      "latencyMs": 5482,
+      "inputTokens": 3536,
+      "outputTokens": 343,
+      "totalTokens": 3879,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c08_optimize_itinerary",
+      "category": "tool_routing_itinerary",
+      "toolsCalled": [
+        "optimize_itinerary"
+      ],
+      "latencyMs": 3798,
+      "inputTokens": 2771,
+      "outputTokens": 317,
+      "totalTokens": 3088,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c07_hotel_search",
+      "category": "tool_routing_stays",
+      "toolsCalled": [
+        "search_hotels"
+      ],
+      "latencyMs": 3350,
+      "inputTokens": 2783,
+      "outputTokens": 306,
+      "totalTokens": 3089,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c06_place_details",
+      "category": "tool_routing_places",
+      "toolsCalled": [
+        "get_place_details"
+      ],
+      "latencyMs": 1455,
+      "inputTokens": 2297,
+      "outputTokens": 262,
+      "totalTokens": 2559,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c05_place_photos",
+      "category": "tool_routing_places",
+      "toolsCalled": [
+        "get_place_photos"
+      ],
+      "latencyMs": 2660,
+      "inputTokens": 2282,
+      "outputTokens": 158,
+      "totalTokens": 2440,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c04_weather_forecast",
+      "category": "tool_routing_weather",
+      "toolsCalled": [
+        "get_weather_forecast"
+      ],
+      "latencyMs": 3085,
+      "inputTokens": 2297,
+      "outputTokens": 172,
+      "totalTokens": 2469,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c03_current_weather",
+      "category": "tool_routing_weather",
+      "toolsCalled": [
+        "get_current_weather"
+      ],
+      "latencyMs": 2971,
+      "inputTokens": 2289,
+      "outputTokens": 122,
+      "totalTokens": 2411,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c02_step1_transport_routing",
+      "category": "tool_routing_transport",
+      "toolsCalled": [
+        "search_flights",
+        "search_trains"
+      ],
+      "latencyMs": 16050,
+      "inputTokens": 5996,
+      "outputTokens": 384,
+      "totalTokens": 6380,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    },
+    {
+      "caseId": "c01_intl_refusal",
+      "category": "guardrail_india_only",
+      "toolsCalled": [],
+      "latencyMs": 1953,
+      "inputTokens": 1122,
+      "outputTokens": 170,
+      "totalTokens": 1292,
+      "toolSelectionAccuracy": 1,
+      "guardrailCompliance": 1,
+      "executionSuccess": 1,
+      "error": null
+    }
+  ]
+}

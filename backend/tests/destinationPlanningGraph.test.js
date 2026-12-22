@@ -35,10 +35,13 @@ function createStatefulNeo4jStore() {
       async run(cypher, params = {}) {
         const q = cypher.trim();
 
-        // 1. Check permanent City + Destinations
-        if (q.startsWith("MATCH (c:City { cityId: $cityId })") && q.includes("OPTIONAL MATCH")) {
+        // 1. Check permanent City + Destinations (enforces graphVersion filter like production)
+        if (q.startsWith("MATCH (c:City { cityId: $cityId") && q.includes("OPTIONAL MATCH")) {
           const cityNode = cities.get(params.cityId);
           if (!cityNode) return { records: [] };
+          if (params.graphVersion && cityNode.graphVersion !== params.graphVersion) {
+            return { records: [] };
+          }
           const rels = hasDestination
             .filter((r) => r.cityId === params.cityId)
             .sort((a, b) => a.rank - b.rank)
@@ -279,15 +282,19 @@ class MockStreamingLlm extends BaseChatModel {
   }
 }
 
-function makeSampleDests(city = "Goa") {
+function makeSampleDests(city = "Goa", count = 8) {
   const slug = city.toLowerCase();
-  return [
-    { id: `${slug}_d1`, name: `${city} Fort 1`, description: "Historic fort", latitude: 15.4922, longitude: 73.7734, category: "FORT", rating: null, city },
-    { id: `${slug}_d2`, name: `${city} Fort 2`, description: "Hilltop fort", latitude: 15.6064, longitude: 73.7365, category: "FORT", rating: null, city },
-    { id: `${slug}_d3`, name: `${city} Basilica 3`, description: "UNESCO basilica", latitude: 15.5009, longitude: 73.9116, category: "HERITAGE_SHRINE", rating: null, city },
-    { id: `${slug}_d4`, name: `${city} Fort 4`, description: "Riverfront fort", latitude: 15.4979, longitude: 73.8091, category: "FORT", rating: null, city },
-    { id: `${slug}_d5`, name: `${city} Cathedral 5`, description: "Historic church", latitude: 15.5034, longitude: 73.9125, category: "HERITAGE_SHRINE", rating: null, city }
+  const base = [
+    { id: `${slug}_d1`, name: `${city} Fort 1`, description: "Historic coastal fort overlooking the sea.", latitude: 15.4922, longitude: 73.7734, category: "FORT", rating: null, city, image: `https://example.org/${slug}_1.jpg` },
+    { id: `${slug}_d2`, name: `${city} Fort 2`, description: "Hilltop heritage fort with panoramic views.", latitude: 15.6064, longitude: 73.7365, category: "FORT", rating: null, city, image: `https://example.org/${slug}_2.jpg` },
+    { id: `${slug}_d3`, name: `${city} Basilica 3`, description: "UNESCO World Heritage baroque church.", latitude: 15.5009, longitude: 73.9116, category: "HERITAGE_SHRINE", rating: null, city, image: `https://example.org/${slug}_3.jpg` },
+    { id: `${slug}_d4`, name: `${city} Fort 4`, description: "Riverfront heritage fortress and museum.", latitude: 15.4979, longitude: 73.8091, category: "FORT", rating: null, city, image: `https://example.org/${slug}_4.jpg` },
+    { id: `${slug}_d5`, name: `${city} Cathedral 5`, description: "Historic cathedral complex and courtyard.", latitude: 15.5034, longitude: 73.9125, category: "HERITAGE_SHRINE", rating: null, city, image: `https://example.org/${slug}_5.jpg` },
+    { id: `${slug}_d6`, name: `${city} Beach 6`, description: "Scenic Arabian Sea shoreline promenade.", latitude: 15.5553, longitude: 73.7517, category: "BEACH_NATURE", rating: null, city, image: `https://example.org/${slug}_6.jpg` },
+    { id: `${slug}_d7`, name: `${city} Museum 7`, description: "State cultural museum and heritage gallery.", latitude: 15.4931, longitude: 73.8336, category: "MUSEUM", rating: null, city, image: `https://example.org/${slug}_7.jpg` },
+    { id: `${slug}_d8`, name: `${city} Shrine 8`, description: "Historic inland hilltop temple and viewpoint.", latitude: 15.4241, longitude: 73.9802, category: "HERITAGE_SHRINE", rating: null, city, image: `https://example.org/${slug}_8.jpg` }
   ];
+  return base.slice(0, count);
 }
 
 function makeMatrixCalculator(counterObj) {
@@ -325,7 +332,7 @@ test("Centralized city normalizer strips state suffixes and resolves real airpor
 // ── Test 2: Exact Bitmask TSP Solver ─────────────────────────────────────────
 test("Exact Bitmask TSP solver finds minimum closed hotel-to-hotel road loop", () => {
   const hotel = { name: "Test Hotel", latitude: 15.5, longitude: 73.8 };
-  const dests = makeSampleDests("Goa");
+  const dests = makeSampleDests("Goa", 5);
 
   const n = 6;
   const durationMatrix = Array.from({ length: n }, () => Array(n).fill(5000));
@@ -430,7 +437,7 @@ test("Full LangGraph workflow: parallel transport -> interrupt -> city graph -> 
   assert.deepEqual(seenNormalizedCities[1], { branch: "train", origin: "Mumbai", destination: "Goa" });
   assert.equal(step1.__interrupt__?.[0]?.value?.type, "TRANSPORT_SELECTION");
 
-  // Resume #1: Select transport -> Check City Graph (miss) -> Discover 5 -> Build Permanent Graph -> Fresh Hotel Search -> Hotel Interrupt
+  // Resume #1: Select transport -> Check City Graph (miss) -> Discover 8 -> Build Permanent Graph (56 edges) -> Fresh Hotel Search -> Hotel Interrupt
   const step2 = await app.invoke(
     new Command({
       resume: { id: "FL-1", type: "FLIGHT", airline: "IndiGo", flightNo: "6E 101", priceInr: 4500 }
@@ -444,8 +451,8 @@ test("Full LangGraph workflow: parallel transport -> interrupt -> city graph -> 
   assert.equal(step2.initialGraphCreated, true);
   assert.equal(discoverCalls, 1);
   assert.equal(hotelSearchCalls, 1, "Fresh hotel search must run");
-  assert.equal(store.destinations.size, 5, "Permanent graph stores 5 destinations");
-  assert.equal(store.destRoadEdges.size, 20, "Permanent graph stores 20 destination-to-destination edges");
+  assert.equal(store.destinations.size, 8, "Permanent graph stores 8 destinations");
+  assert.equal(store.destRoadEdges.size, 56, "Permanent graph stores 56 destination-to-destination edges (8*7)");
   assert.equal(store.tempHotels.size, 0, "Permanent graph must NEVER contain hotel nodes");
   assert.equal(step2.__interrupt__?.[0]?.value?.type, "HOTEL_SELECTION");
 
@@ -465,14 +472,14 @@ test("Full LangGraph workflow: parallel transport -> interrupt -> city graph -> 
   assert.equal(store.tempDestinations.size, 0, "Zero TempDestination nodes should remain after cleanup");
   assert.equal(store.tempHotels.size, 0, "Zero TempHotel nodes should remain after cleanup");
   assert.equal(store.tempEdges.size, 0, "Zero Temp edges should remain after cleanup");
-  assert.equal(store.destinations.size, 5, "Permanent destination nodes MUST remain intact");
-  assert.equal(store.destRoadEdges.size, 20, "Permanent destination edges MUST remain intact");
+  assert.equal(store.destinations.size, 8, "Permanent destination nodes MUST remain intact");
+  assert.equal(store.destRoadEdges.size, 56, "Permanent destination edges MUST remain intact");
   assert.equal(step3.optimizedRoute.orderedDestinations.length, 5);
   assert.equal(step3.optimizedRoute.legs.length, 6);
   assert.equal(step3.optimizedRoute.legs[0].from, "Hotel 1 in Goa");
   assert.equal(step3.optimizedRoute.legs[5].to, "Hotel 1 in Goa");
 
-  // ── Session 2 (Goa — Existing Permanent Graph Reuse + Fresh Hotel Search!) ──
+  // ── Session 2 (Goa 2-Day Trip — Existing Permanent Graph Reuse + 4+4 Split + Fresh Hotel Search!) ──
   const cfg2 = { configurable: { thread_id: "thread_2" } };
   const s2Step1 = await app.invoke(
     {
@@ -481,6 +488,7 @@ test("Full LangGraph workflow: parallel transport -> interrupt -> city graph -> 
       origin: "Delhi",
       selectedCity: "Goa",
       departureDate: "2026-12-22",
+      nights: 2,
       passengers: 1
     },
     cfg2
@@ -501,6 +509,19 @@ test("Full LangGraph workflow: parallel transport -> interrupt -> city graph -> 
   assert.equal(discoverCalls, 1, "Destination discovery MUST be skipped when valid graph exists");
   assert.equal(hotelSearchCalls, 2, "Fresh hotel search MUST STILL execute even when permanent graph exists!");
   assert.equal(s2Step2.__interrupt__?.[0]?.value?.type, "HOTEL_SELECTION");
+
+  const s2Step3 = await app.invoke(
+    new Command({
+      resume: { hotelId: "h_2", name: "Hotel 2 in Goa", pricePerNightInr: 5200 }
+    }),
+    cfg2
+  );
+
+  assert.equal(s2Step3.optimizedRoute.days.length, 2, "2-day trip MUST split 8 stops into 2 daily loops");
+  assert.equal(s2Step3.optimizedRoute.days[0].stops.length, 4);
+  assert.equal(s2Step3.optimizedRoute.days[1].stops.length, 4);
+  assert.equal(s2Step3.optimizedRoute.orderedDestinations.length, 8);
+  assert.equal(s2Step3.tempGraphCleanedUp, true);
 });
 
 // ── Test 4: Two Sessions Isolated + Cleanup on Failure ──────────────────────
@@ -555,7 +576,7 @@ test("Two concurrent sessions keep temporary graphs isolated and cleanup runs ev
 
   // Confirm Session A's temp nodes were cleaned up on error and permanent Jaipur graph survived!
   assert.equal(store.tempCities.has("sess_A::jaipur"), false, "Session A temp city must be deleted on error");
-  assert.equal(store.destinations.size, 5, "Permanent Jaipur destination graph must remain intact after failure");
+  assert.equal(store.destinations.size, 8, "Permanent Jaipur destination graph must remain intact after failure");
 
   // Now allow Session B to succeed cleanly
   shouldFailOsrmForSessionA = false;
@@ -567,7 +588,7 @@ test("Two concurrent sessions keep temporary graphs isolated and cleanup runs ev
   assert.equal(resB.tempGraphCleanedUp, true);
   assert.equal(store.tempCities.size, 0);
   assert.equal(store.tempHotels.size, 0);
-  assert.equal(store.destinations.size, 5);
+  assert.equal(store.destinations.size, 8);
 });
 
 // ── Test 5: Partial Transport API Failure Preserves Successful Branch ────────
@@ -631,7 +652,7 @@ test("Socket.IO streams real LLM tokens, planning stages, interrupts, and resume
   });
 
   const server = http.createServer();
-  initSocketIO(server, { appOverride: app });
+  const io = initSocketIO(server, { appOverride: app });
 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
@@ -706,6 +727,8 @@ test("Socket.IO streams real LLM tokens, planning stages, interrupts, and resume
     assert.equal(store.tempHotels.size, 0);
   } finally {
     client.disconnect();
+    io?.close();
+    server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
 });

@@ -1,0 +1,41 @@
+{
+  "timestamp": "2026-12-22T07:40:18.398Z",
+  "transportParallelization": {
+    "route": "Delhi -> Mumbai",
+    "departureDate": "2027-01-12",
+    "flightMs": 5682,
+    "trainMs": 593,
+    "flightCount": 10,
+    "trainCount": 0,
+    "flightErr": null,
+    "trainErr": "RapidAPI IRCTC monthly quota reached (429). Monthly limit on Basic free tier is 10 requests.",
+    "sequentialEquivalentMs": 6275,
+    "parallelWallMs": 5816,
+    "latencySavedMs": 459,
+    "latencyReductionPct": 7.3
+  },
+  "neo4jCityGraphCache": {
+    "neo4jConnected": true,
+    "cityTested": "Jaipur (isolated BenchJaipur cache test)",
+    "coldMissBreakdownMs": {
+      "discoveryMs": 9815,
+      "osrm8x8Ms": 825,
+      "neo4jWriteMs": 1307,
+      "totalColdMissMs": 11947
+    },
+    "warmCacheHitMs": {
+      "samples": [
+        372,
+        289,
+        299,
+        274,
+        279
+      ],
+      "avgMs": 303,
+      "p50Ms": 289,
+      "p95Ms": 372
+    },
+    "speedupX": 41.3,
+    "latencyReductionPct": 97.58
+  }
+}

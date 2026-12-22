@@ -55,5 +55,9 @@ export const config = {
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || "",
   groqApiKey: process.env.GROQ_API_KEY || "",
   liteApiKey: process.env.LITEAPI_KEY || "",
-  openTripMapApiKey: process.env.OPENTRIPMAP_API_KEY || process.env.OPENSTREETMAP_API_KEY || ""
+  openTripMapApiKey: process.env.OPENTRIPMAP_API_KEY || process.env.OPENSTREETMAP_API_KEY || "",
+  langsmithTracing: process.env.LANGSMITH_TRACING === "true",
+  langsmithApiKey: process.env.LANGSMITH_API_KEY || "",
+  langsmithEndpoint: process.env.LANGSMITH_ENDPOINT || "https://api.smith.langchain.com",
+  langsmithProject: process.env.LANGSMITH_PROJECT || "yatra-ai"
 };
